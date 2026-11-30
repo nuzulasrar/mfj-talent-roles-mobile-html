@@ -184,10 +184,22 @@
     if (routeChanged && lastRoute.split('/')[0] !== r.key.split('/')[0]) ui.query = '';
     const app = document.getElementById('app');
     const scroll = routeChanged ? 0 : document.getElementById('view')?.scrollTop || 0;
+    const tabsScroll = app.querySelector('.tabs')?.scrollLeft || 0;
     const active = document.activeElement?.id; const caret = document.activeElement?.selectionStart;
     const out = screen(r);
     app.innerHTML = typeof out === 'string' ? out : out.html;
     const view = document.getElementById('view'); if (view) view.scrollTop = scroll;
+    const tabsEl = app.querySelector('.tabs');
+    if (tabsEl) {
+      tabsEl.scrollLeft = tabsScroll;
+      const selTab = tabsEl.querySelector('[aria-selected="true"]');
+      if (selTab) {
+        const left = selTab.offsetLeft;
+        const right = left + selTab.offsetWidth;
+        if (left < tabsEl.scrollLeft) tabsEl.scrollLeft = Math.max(0, left - 16);
+        else if (right > tabsEl.scrollLeft + tabsEl.clientWidth) tabsEl.scrollLeft = right - tabsEl.clientWidth + 16;
+      }
+    }
     if (!routeChanged && active && document.getElementById(active)) {
       const el = document.getElementById(active); el.focus({ preventScroll: true });
       if (caret != null && el.setSelectionRange) el.setSelectionRange(caret, caret);
@@ -700,6 +712,12 @@
   // ---------- Actions ----------
   const ACTIONS = {
     'close-sheet': () => closeSheet(),
+    'focus-phone': () => {
+      const on = document.body.classList.toggle('is-focused');
+      const exitBtn = document.getElementById('exit-focus-btn');
+      if (exitBtn) exitBtn.hidden = !on;
+      if (dlg.open) placeSheet();
+    },
     toast: (el) => toast(el.dataset.msg),
     'demo-accounts': () => openSheet(`${sheetHead('Demo accounts', 'Choose a caseworker to sign in. No real password is needed.')}
       <div class="list">${D.USERS.map((u) => `<button type="button" class="option" style="text-align:start;background:#fff" data-act="use-account" data-id="${u.id}"><span class="avatar avatar--sm avatar--navy">${esc(u.initials)}</span><span><span class="option__name" style="display:block">${esc(u.name)}</span><span class="option__meta">${esc([...new Set(u.access.map((a) => a.roleLabel))].join(' · '))} · ${esc(u.access.map((a) => deptLabel(a.dept)).join(' and '))}</span></span></button>`).join('')}</div>
@@ -1023,6 +1041,11 @@
       if (r.q.get('f')) ui.filter = r.q.get('f');
     }
     render();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && document.body.classList.contains('is-focused') && !dlg.open) {
+      ACTIONS['focus-phone']();
+    }
   });
   window.addEventListener('storage', (e) => { if (e.key === DB_KEY) { db = loadDb(); render(); } });
 
