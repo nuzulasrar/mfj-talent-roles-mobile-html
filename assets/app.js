@@ -146,8 +146,10 @@
   const topHello = () => { const u = me(); return `<header class="topbar hello"><span class="avatar avatar--navy">${esc(u.initials)}</span><div class="hello__text"><p class="hello__greet">${greet()}</p><h1 class="hello__name" tabindex="-1">${esc(u.name)}</h1></div>${bell()}</header>`; };
   function tabbar(active) {
     const n = unread();
+    const isCounsellor = session?.dept === 'counselling' && role() === 'counsellor';
     const item = (key, href, label, ic) => `<a href="${href}"${active === key ? ' aria-current="page"' : ''}>${icon(ic, 22)}<span>${label}</span>${key === 'alerts' && n ? `<span class="tabbar__badge">${n}</span>` : ''}</a>`;
-    return `<nav class="tabbar" aria-label="Main">${item('home', '#/home', 'Home', 'home')}${item('basket', '#/basket', 'Work basket', 'folder')}${item('alerts', '#/alerts', 'Alerts', 'bell')}${item('profile', '#/profile', 'Profile', 'user')}</nav>`;
+    const third = isCounsellor ? item('slots', '#/slots', 'My Slots', 'calendar') : item('alerts', '#/alerts', 'Alerts', 'bell');
+    return `<nav class="tabbar" aria-label="Main">${item('home', '#/home', 'Home', 'home')}${item('basket', '#/basket', 'Work basket', 'folder')}${third}${item('profile', '#/profile', 'Profile', 'user')}</nav>`;
   }
   const layout = ({ top = '', body = '', footer = '', nav = '' }) => `${top}<main class="view" id="view">${body}</main>${footer ? `<div class="footer">${footer}</div>` : ''}${nav ? tabbar(nav) : ''}`;
   const chips = (list) => `<div class="chips">${list.map((t, i) => `<span class="tag${i === 0 ? ' tag--blue' : ''}">${esc(t)}</span>`).join('')}</div>`;
@@ -572,7 +574,7 @@
     const TONE = { Booked: 'blue', Open: 'green', Closed: '' };
     const body = `<p class="sub">Jobseekers see only open slots with no pending request or accepted appointment.</p>
       ${days.map((day) => { const t = d(`${day}T00:00`); return `<p class="group-label">${LONG_DAYS[t.getDay()]}, ${t.getDate()} ${LONG_MONTHS[t.getMonth()]}</p><div class="card people" style="padding-block:2px">${mine.filter((s) => s.at.startsWith(day)).map((s) => `<div class="person"><span class="person__text detail__value">${esc(fmtTime(s.at))}</span>${pill(s.status, TONE[s.status])}${s.status === 'Booked' ? '' : `<button type="button" class="link-btn" data-act="toggle-slot" data-at="${s.at}">${s.status === 'Open' ? 'Close' : 'Reopen'}</button>`}</div>`).join('')}</div>`; }).join('') || empty('No slots yet.')}`;
-    return layout({ top: topBack('Available slots', '#/home'), body, footer: '<button type="button" class="btn btn--primary" data-act="open-slot">Open another slot</button>' });
+    return layout({ top: topTitle('My available slots'), body, footer: '<button type="button" class="btn btn--primary" data-act="open-slot">Open another slot</button>', nav: 'slots' });
   };
 
   // ----- TA Supervisor (Counselling) -----
