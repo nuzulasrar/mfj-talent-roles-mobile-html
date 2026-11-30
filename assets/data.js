@@ -105,10 +105,10 @@
     ];
 
     const engagements = [
-      { id: 'ENG-2026-00008', name: 'Graduate employability clinic', org: 'Universiti Selangor (UNISEL)', date: '2026-12-10', state: 'Selangor', ta: 'aina', status: 'Active', registered: 0 },
-      { id: 'ENG-2026-00007', name: 'Final-year career talk', org: 'Universiti Teknologi MARA, Shah Alam', date: '2026-12-03', state: 'Selangor', ta: 'aina', status: 'Active', registered: 0 },
-      { id: 'ENG-2026-00005', name: 'Industry visit – logistics', org: 'Kolej Komuniti Klang', date: '2026-11-12', state: 'Selangor', ta: 'aina', status: 'Active', registered: 6 },
-      { id: 'ENG-2026-00004', name: 'Engineering society meet-up', org: 'Institution of Engineers Malaysia (Selangor branch)', date: '2026-11-29', state: 'Selangor', ta: 'aina', status: 'Cancelled', registered: 0 },
+      { id: 'ENG-2026-00008', name: 'Graduate employability clinic', org: 'Universiti Selangor (UNISEL)', date: '2026-12-10', state: 'Selangor', ta: 'aina', status: 'Active', scans: 0, registered: 0 },
+      { id: 'ENG-2026-00007', name: 'Final-year career talk', org: 'Universiti Teknologi MARA, Shah Alam', date: '2026-12-03', state: 'Selangor', ta: 'aina', status: 'Active', scans: 0, registered: 0 },
+      { id: 'ENG-2026-00005', name: 'Industry visit – logistics', org: 'Kolej Komuniti Klang', date: '2026-11-12', state: 'Selangor', ta: 'aina', status: 'Active', scans: 18, registered: 6 },
+      { id: 'ENG-2026-00004', name: 'Engineering society meet-up', org: 'Institution of Engineers Malaysia (Selangor branch)', date: '2026-11-29', state: 'Selangor', ta: 'aina', status: 'Cancelled', scans: 0, registered: 0 },
     ];
 
     const invitations = [
@@ -125,6 +125,11 @@
     const requests = [
       { id: 'BK-2026-00039', counsellor: 'sharifah', jobseeker: 'Amirul Hakim bin Daud', ic: '940612105577', type: 'Face-to-face', slot: rel(2, '14:30'), received: rel(-1, '15:23'), route: 'Met the criteria', education: 'Diploma in Mechanical Engineering', state: 'Selangor', status: 'Pending' },
       { id: 'BK-2026-00038', counsellor: 'sharifah', jobseeker: 'Saravanan a/l Muthu', ic: '880214105512', type: 'Face-to-face', slot: rel(3, '14:30'), received: rel(-2, '21:40'), route: 'Met the criteria', education: 'SPM', state: 'Selangor', status: 'Pending' },
+      { id: 'BK-2026-00031', counsellor: 'sharifah', jobseeker: 'Wong Mei Yee', ic: '960514105533', type: 'Online', slot: '2026-11-12T10:00', received: '2026-11-11T20:15', route: 'Met the criteria', education: 'Degree in Business', state: 'Selangor', status: 'Accepted', caseId: 'CC-2026-00021' },
+      { id: 'BK-2026-00024', counsellor: 'sharifah', jobseeker: 'Farah Nadia binti Zulkifli', ic: '970822105500', type: 'Face-to-face', slot: '2026-10-22T14:30', received: '2026-10-19T11:00', route: 'Offered after time without a job', education: 'Diploma in Hospitality', state: 'Selangor', status: 'Accepted', caseId: 'CC-2026-00018' },
+      { id: 'BK-2026-00029', counsellor: 'sharifah', jobseeker: 'Kumar a/l Rajan', ic: '850909105533', type: 'Online', slot: '2026-11-15T10:00', received: '2026-11-12T13:00', route: 'Met the criteria', education: 'Degree in Marine Engineering', state: 'Selangor', status: 'Declined' },
+      { id: 'BK-2026-00035', counsellor: 'daniel', jobseeker: 'Tan Siew Ling', ic: '930304145871', type: 'Face-to-face', slot: '2026-11-18T14:30', received: '2026-11-15T16:00', route: 'Referred by a caseworker', education: 'Degree in Accounting', state: 'Selangor', status: 'Accepted', caseId: 'CC-2026-00023' },
+      { id: 'BK-2026-00022', counsellor: 'daniel', jobseeker: 'Muhammad Irfan bin Hassan', ic: '010911105522', type: 'Face-to-face', slot: '2026-10-16T14:30', received: '2026-10-11T08:30', route: 'Met the criteria', education: 'SPM', state: 'Selangor', status: 'Cancelled' },
     ];
 
     const cases = [
@@ -159,19 +164,29 @@
       {
         id: 'CC-2026-00018', counsellor: 'sharifah', jobseeker: 'Farah Nadia binti Zulkifli', ic: '970822105500', state: 'Selangor', education: 'Diploma in Hospitality', withoutJob: '7 months', score: 21, eis: false,
         opened: '2026-10-20T10:00', status: 'Closed', closedAt: '2026-11-08T16:00', closeReason: 'Goals reached', noShows: 0, type: 'Face-to-face', route: 'Offered after time without a job',
-        appointment: null, sessions: [{ at: '2026-11-05T10:00', result: 'Accepted a front-office role. Goals reached.' }],
+        appointment: null, sessions: [
+          { at: '2026-11-05T10:00', result: 'Accepted a front-office role. Goals reached.' },
+          { at: '2026-10-22T14:30', result: 'Explored hospitality and front-office roles. Farah prefers guest-facing work.' },
+        ],
         actions: [{ id: 'x1', text: 'Apply for front-office roles in Shah Alam hotels', status: 'Done' }],
         rating: { stars: 5, comment: 'Puan Sharifah helped me see which jobs fit me. I got an offer within three weeks.', at: '2026-11-09T09:00' },
         history: [act('2026-11-08T16:00', 'Puan Sharifah binti Alwi', 'Closed the case: goals reached')],
       },
     ];
 
-    /** Counsellor slots for the next three days. */
+    /** Counsellor slots across the next three weeks (weekdays after day 3, matching the web demo). */
     const slots = [];
-    for (const c of ['sharifah', 'daniel']) for (let dd = 0; dd <= 3; dd++) for (const time of ['10:00', '14:30']) slots.push({ counsellor: c, at: rel(dd, time), status: 'Open' });
+    for (const c of ['sharifah', 'daniel']) {
+      for (let dd = 0; dd <= 21; dd++) {
+        const dt = new Date(); dt.setDate(dt.getDate() + dd);
+        if (dd > 3 && (dt.getDay() === 0 || dt.getDay() === 6)) continue;
+        for (const time of ['10:00', '14:30']) slots.push({ counsellor: c, at: rel(dd, time), status: 'Open' });
+      }
+    }
     const book = (c, at) => { const s = slots.find((x) => x.counsellor === c && x.at === at); if (s) s.status = 'Booked'; };
     book('sharifah', rel(2, '10:00')); book('sharifah', rel(2, '14:30')); book('sharifah', rel(3, '14:30')); book('daniel', rel(0, '14:30'));
-    slots.find((x) => x.counsellor === 'sharifah' && x.at === rel(1, '14:30')).status = 'Closed';
+    const closeSlot = (c, dd, time) => { const s = slots.find((x) => x.counsellor === c && x.at === rel(dd, time)); if (s) s.status = 'Closed'; };
+    closeSlot('sharifah', 1, '14:30'); closeSlot('sharifah', 8, '14:30'); closeSlot('daniel', 9, '10:00');
 
     /** Jobseekers in the caseworker's own cases (Case Management), for referral (SRS-CO-001). */
     const caseload = [

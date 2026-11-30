@@ -15,7 +15,26 @@
   let lastRoute = '';
 
   function loadDb() {
-    try { const raw = localStorage.getItem(DB_KEY); if (raw) return JSON.parse(raw); } catch { /* fall back to fresh data */ }
+    try {
+      const raw = localStorage.getItem(DB_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        if (saved && Array.isArray(saved.engagements)) {
+          saved.engagements.forEach((e) => { if (e.scans === undefined) e.scans = e.registered ? e.registered * 3 : 0; });
+        }
+        if (saved && Array.isArray(saved.requests) && !saved.requests.some((r) => r.status !== 'Pending')) {
+          const fresh = D.seed();
+          saved.requests.push(...fresh.requests.filter((r) => r.status !== 'Pending'));
+        }
+        if (saved && Array.isArray(saved.slots) && saved.slots.length <= 16) {
+          const fresh = D.seed();
+          fresh.slots.forEach((s) => {
+            if (!saved.slots.some((x) => x.counsellor === s.counsellor && x.at === s.at)) saved.slots.push(s);
+          });
+        }
+        return saved;
+      }
+    } catch { /* fall back to fresh data */ }
     return D.seed();
   }
   function save() { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
@@ -153,9 +172,54 @@
   }
   const layout = ({ top = '', body = '', footer = '', nav = '' }) => `${top}<main class="view" id="view">${body}</main>${footer ? `<div class="footer">${footer}</div>` : ''}${nav ? tabbar(nav) : ''}`;
   const chips = (list) => `<div class="chips">${list.map((t, i) => `<span class="tag${i === 0 ? ' tag--blue' : ''}">${esc(t)}</span>`).join('')}</div>`;
-  const stat = (label, value, hint = '', href = '', tone = '') => {
-    const inner = `<span class="stat__label">${label}</span><span class="stat__value">${value}</span>${hint ? `<span class="stat__hint">${esc(hint)}</span>` : ''}`;
-    return href ? `<a class="stat${tone ? ` stat--${tone}` : ''}" href="${esc(href)}">${inner}</a>` : `<div class="stat${tone ? ` stat--${tone}` : ''}">${inner}</div>`;
+  // Material icons (Apache-2.0) and default tones for stat cards, matching the web demo.
+  const MAT_ICONS = {
+    assignment_turned_in: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="m18 9-1.41-1.42L10 14.17l-2.59-2.58L6 13l4 4zm1-6h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-.14 0-.27.01-.4.04a2.008 2.008 0 0 0-1.44 1.19c-.1.23-.16.49-.16.77v14c0 .27.06.54.16.78s.25.45.43.64c.27.27.62.47 1.01.55.13.02.26.03.4.03h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7-.25c.41 0 .75.34.75.75s-.34.75-.75.75-.75-.34-.75-.75.34-.75.75-.75zM19 19H5V5h14v14z"/></svg>',
+    cases: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M3 9H1v11c0 1.11.89 2 2 2h17v-2H3V9z"/><path d="M18 5V3c0-1.1-.9-2-2-2h-4c-1.1 0-2 .9-2 2v2H5v11c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5h-5zm-6-2h4v2h-4V3zm9 13H7V7h14v9z"/></svg>',
+    event: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zm-7 5h5v5h-5z"/></svg>',
+    event_busy: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V9h14v10zM5 7V5h14v2H5zm3.23 9.41 1.06 1.06 2.44-2.44 2.44 2.44 1.06-1.06-2.44-2.44 2.44-2.44-1.06-1.06-2.44 2.44-2.44-2.44-1.06 1.06 2.44 2.44-2.44 2.44z"/></svg>',
+    group: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M9 13.75c-2.34 0-7 1.17-7 3.5V19h14v-1.75c0-2.33-4.66-3.5-7-3.5zM4.34 17c.84-.58 2.87-1.25 4.66-1.25s3.82.67 4.66 1.25H4.34zM9 12c1.93 0 3.5-1.57 3.5-3.5S10.93 5 9 5 5.5 6.57 5.5 8.5 7.07 12 9 12zm0-5c.83 0 1.5.67 1.5 1.5S9.83 10 9 10s-1.5-.67-1.5-1.5S8.17 7 9 7zm7.04 6.81c1.16.84 1.96 1.96 1.96 3.44V19h4v-1.75c0-2.02-3.5-3.17-5.96-3.44zM15 12c1.93 0 3.5-1.57 3.5-3.5S16.93 5 15 5c-.54 0-1.04.13-1.5.35.63.89 1 1.98 1 3.15s-.37 2.26-1 3.15c.46.22.96.35 1.5.35z"/></svg>',
+    how_to_reg: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M11 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0-6c1.1 0 2 .9 2 2s-.9 2-2 2-2-.9-2-2 .9-2 2-2zM5 18c.2-.63 2.57-1.68 4.96-1.94l2.04-2a9.34 9.34 0 0 0-1-.06c-2.67 0-8 1.34-8 4v2h9l-2-2H5zm15.6-5.5-5.13 5.17-2.07-2.08L12 17l3.47 3.5L22 13.91z"/></svg>',
+    pending_actions: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M17 12c-2.76 0-5 2.24-5 5s2.24 5 5 5 5-2.24 5-5-2.24-5-5-5zm1.65 7.35L16.5 17.2V14h1v2.79l1.85 1.85-.7.71zM18 3h-3.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H6c-1.1 0-2 .9-2 2v15c0 1.1.9 2 2 2h6.11a6.743 6.743 0 0 1-1.42-2H6V5h2v3h8V5h2v5.08c.71.1 1.38.31 2 .6V5c0-1.1-.9-2-2-2zm-6 2c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z"/></svg>',
+    person_outline: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M12 5.9a2.1 2.1 0 1 1 0 4.2 2.1 2.1 0 0 1 0-4.2m0 9c2.97 0 6.1 1.46 6.1 2.1v1.1H5.9V17c0-.64 3.13-2.1 6.1-2.1M12 4C9.79 4 8 5.79 8 8s1.79 4 4 4 4-1.79 4-4-1.79-4-4-4zm0 9c-2.67 0-8 1.34-8 4v3h16v-3c0-2.66-5.33-4-8-4z"/></svg>',
+    qr_code_2: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M15 21h-2v-2h2v2zm-2-7h-2v5h2v-5zm8-2h-2v4h2v-4zm-2-2h-2v2h2v-2zM7 12H5v2h2v-2zm-2-2H3v2h2v-2zm7-5h2V3h-2v2zm-7.5-.5v3h3v-3h-3zM9 9H3V3h6v6zm-4.5 7.5v3h3v-3h-3zM9 21H3v-6h6v6zm7.5-16.5v3h3v-3h-3zM21 9h-6V3h6v6zm-2 10v-3h-4v2h2v3h4v-2h-2zm-2-7h-4v2h4v-2zm-4-2H7v2h2v2h2v-2h2v-2zm1-1V7h-2V5h-2v4h4zM6.75 5.25h-1.5v1.5h1.5v-1.5zm0 12h-1.5v1.5h1.5v-1.5zm12-12h-1.5v1.5h1.5v-1.5z"/></svg>',
+    send: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="m4.01 6.03 7.51 3.22-7.52-1 .01-2.22m7.5 8.72L4 17.97v-2.22l7.51-1M2.01 3 2 10l15 2-15 2 .01 7L23 12 2.01 3z"/></svg>',
+    star: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="m22 9.24-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/></svg>',
+    support_agent: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M21 12.22C21 6.73 16.74 3 12 3c-4.69 0-9 3.65-9 9.28-.6.34-1 .98-1 1.72v2c0 1.1.9 2 2 2h1v-6.1c0-3.87 3.13-7 7-7s7 3.13 7 7V19h-8v2h8c1.1 0 2-.9 2-2v-1.22c.59-.31 1-.92 1-1.64v-2.3c0-.7-.41-1.31-1-1.62z"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/><path d="M18 11.03A6.04 6.04 0 0 0 12.05 6c-3.03 0-6.29 2.51-6.03 6.45a8.075 8.075 0 0 0 4.86-5.89c1.31 2.63 4 4.44 7.12 4.47z"/></svg>',
+    task_alt: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M22 5.18 10.59 16.6l-4.24-4.24 1.41-1.41 2.83 2.83 10-10L22 5.18zm-2.21 5.04c.13.57.21 1.17.21 1.78 0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8c1.58 0 3.04.46 4.28 1.25l1.44-1.44A9.9 9.9 0 0 0 12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10c0-1.19-.22-2.33-.6-3.39l-1.61 1.61z"/></svg>',
+    upload_file: '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm4 18H6V4h7v5h5v11zM8 15.01l1.41 1.41L11 14.84V19h2v-4.16l1.59 1.59L16 15.01 12.01 11z"/></svg>',
+  };
+
+  const STAT_META = {
+    'Talent under your code': ['group', ''],
+    'Became jobseekers': ['how_to_reg', 'green'],
+    'Not registered yet': ['person_outline', 'blue'],
+    'Uploads waiting': ['upload_file', 'amber'],
+    'Rows uploaded': ['upload_file', ''],
+    'New talent': ['how_to_reg', 'green'],
+    'Already talent': ['person_outline', 'amber'],
+    'Already a jobseeker': ['task_alt', 'blue'],
+    'Talent in scope': ['group', ''],
+    'Active engagements': ['qr_code_2', ''],
+    'Booking requests': ['pending_actions', 'amber'],
+    'Open cases': ['cases', ''],
+    'Appointments today': ['event', 'blue'],
+    'Average rating': ['star', 'amber'],
+    Counsellors: ['support_agent', ''],
+    'Jobseekers in your cases': ['group', ''],
+    Referred: ['send', 'blue'],
+    'EIS results': ['assignment_turned_in', 'green'],
+    'Booking inactive': ['event_busy', 'amber'],
+  };
+
+  const stat = (label, value, hint = '', href = '', tone, ic) => {
+    const [defIc, defTone] = STAT_META[label] || ['', ''];
+    const useIc = ic ?? defIc;
+    const rawTone = tone === undefined || tone === '' ? defTone : tone;
+    const useTone = rawTone === 'neutral' ? '' : rawTone;
+    const badge = useIc && MAT_ICONS[useIc] ? `<span class="stat__icon" data-icon="${useIc}" aria-hidden="true">${MAT_ICONS[useIc]}</span>` : '';
+    const inner = `${badge}<span class="stat__label">${label}</span><span class="stat__value">${value}</span>${hint ? `<span class="stat__hint">${esc(hint)}</span>` : ''}`;
+    return href ? `<a class="stat${useTone ? ` stat--${useTone}` : ''}" href="${esc(href)}">${inner}</a>` : `<div class="stat${useTone ? ` stat--${useTone}` : ''}">${inner}</div>`;
   };
   const detail = (label, value, wide = false) => `<div class="${wide ? 'detail--wide' : ''}"><p class="detail__label">${esc(label)}</p><p class="detail__value">${value === undefined || value === null || value === '' ? '—' : esc(value)}</p></div>`;
   const notice = (tone, ic, html) => `<div class="notice notice--${tone}" role="status">${icon(ic, 18)}<div>${html}</div></div>`;
@@ -269,8 +333,12 @@
 
   SCREENS.profile = () => {
     const u = me(); const a = access();
+    const referralCard = a.referral
+      ? `<section class="card" style="background:var(--blue-soft);border-color:var(--blue-soft);padding:11px 13px"><div class="card__head"><div><p class="small" style="color:var(--text);font-weight:500">Your referral code</p><p class="score__value" style="font-size:18px;margin-block-start:2px">${esc(a.referral)}</p></div><button type="button" class="icon-btn" style="background:#fff;inline-size:34px;block-size:34px" data-act="copy" data-text="${esc(a.referral)}" aria-label="Copy referral code">${icon('copy', 17)}</button></div><p class="small muted" style="margin-block-start:6px">Talent who come in through you are recorded under this code.</p></section>`
+      : '';
     const body = `<div class="card"><div class="row" style="gap:12px"><span class="avatar avatar--lg avatar--navy">${esc(u.initials)}</span><div><p class="h2" style="font-size:16px">${esc(u.name)}</p><p class="sub">${esc(u.email)}</p></div></div>
-      <div class="details details--one">${detail('Role', a.roleLabel)}${detail(a.dept === 'talent' ? 'Data scope' : 'Work area', a.scope)}${a.referral ? detail('Referral code', a.referral) : ''}${detail('Office', u.office)}</div></div>
+      <div class="details details--one">${detail('Role', a.roleLabel)}${detail(a.dept === 'talent' ? 'Data scope' : 'Work area', a.scope)}${detail('Office', u.office)}</div></div>
+      ${referralCard}
       <div class="menu">
         ${u.access.length > 1 ? `<a class="menu__item" href="#/dept" data-act="switch-dept">${icon('shuffle', 18)}<span class="menu__label">Switch department</span><span class="menu__value">${deptLabel(a.dept)}</span>${icon('chev', 18)}</a>` : ''}
         <button type="button" class="menu__item" role="switch" aria-checked="${db.settings.notifications}" data-act="toggle-notif">${icon('bell', 18)}<span class="menu__label">Notifications</span><span class="menu__value">${db.settings.notifications ? 'On' : 'Off'}</span>${icon('chev', 18)}</button>
@@ -282,6 +350,155 @@
       <p style="text-align:center"><button type="button" class="link-btn" data-act="reset">Reset demo data</button></p>`;
     return layout({ top: topTitle('Profile'), body, nav: 'profile' });
   };
+
+  // ---------- Charts and journey diagrams (ported from mfj-talent-roles-html) ----------
+  const VIZ = { blue: '#2a78d6', orange: '#eb6834', aqua: '#1baf7a', yellow: '#eda100', green: '#2d7a46', navyBlue: '#1f4e9c', grey: '#8a94a6' };
+  const sumVals = (arr) => arr.reduce((n, v) => n + v, 0);
+
+  const numbers = (heads, rows) => `<details class="numbers"><summary>View the numbers</summary><div class="numbers__wrap"><table><thead><tr>${heads.map((h) => `<th scope="col">${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r) => `<tr>${r.map((v, i) => (i ? `<td>${esc(v)}</td>` : `<th scope="row">${esc(v)}</th>`)).join('')}</tr>`).join('')}</tbody></table></div></details>`;
+
+  function donutChart(category, unit, slices) {
+    const total = sumVals(slices.map((s) => s.value));
+    if (!total) return '<p class="sub">Nothing to chart yet.</p>';
+    const R = 34; const C = 2 * Math.PI * R;
+    const nonZero = slices.filter((s) => s.value > 0);
+    const gap = nonZero.length > 1 ? 1.5 : 0;
+    let start = 0;
+    const arcs = nonZero.map((s) => {
+      const len = (s.value / total) * C;
+      const arc = `<circle cx="45" cy="45" r="${R}" fill="none" stroke="${s.color}" stroke-width="13" stroke-dasharray="${Math.max(0, len - gap)} ${C}" stroke-dashoffset="${-start}" transform="rotate(-90 45 45)"><title>${esc(s.label)}: ${s.value} of ${total}</title></circle>`;
+      start += len;
+      return arc;
+    }).join('');
+    const legendItems = slices.map((s) => {
+      const pct = Math.round((s.value / total) * 100);
+      const inner = `<i style="background:${s.color}"></i><span>${esc(s.label)}</span><b>${s.value}</b><em>${pct}%</em>`;
+      return `<li>${s.href ? `<a href="${esc(s.href)}">${inner}</a>` : `<span class="legend__item">${inner}</span>`}</li>`;
+    }).join('');
+    return `<div class="donut-row"><svg viewBox="0 0 90 90" class="donut" role="img" aria-label="${esc(`${total} ${unit}. ${slices.map((s) => `${s.label}: ${s.value}`).join(', ')}`)}">
+      <circle cx="45" cy="45" r="${R}" fill="none" stroke="var(--grey-soft)" stroke-width="13"/>${arcs}
+      <text x="45" y="47" text-anchor="middle" class="donut__total">${total}</text><text x="45" y="60" text-anchor="middle" class="donut__label">${esc(unit)}</text></svg>
+      <ul class="legend">${legendItems}</ul></div>${numbers([category, 'Count'], slices.map((s) => [s.label, s.value]))}`;
+  }
+
+  function vizBars(category, series, rows, { stacked = false, emptyText = 'Nothing to chart yet.' } = {}) {
+    if (!rows.length) return `<p class="sub">${esc(emptyText)}</p>`;
+    const top = Math.max(1, ...rows.map((r) => (stacked ? sumVals(r.values) : Math.max(...r.values))));
+    const w = (v) => `${(v / top) * 100}%`;
+    const legend = series.length > 1
+      ? `<ul class="viz-legend">${series.map((s) => `<li><span class="viz-key" style="background:${s.color}" aria-hidden="true"></span>${esc(s.name)}</li>`).join('')}</ul>`
+      : '';
+    const list = `<ul class="viz-bars">${rows.map((r) => {
+      if (stacked) {
+        const tot = sumVals(r.values);
+        const segs = r.values.map((v, i) => (v > 0 ? `<span class="viz-bar__fill" style="inline-size:${w(v)};background:${series[i].color}" title="${esc(`${r.label} – ${series[i].name}: ${v}`)}">${v}</span>` : '')).join('');
+        return `<li><span class="viz-bars__label">${esc(r.label)}</span><span class="viz-bar" title="${esc(`${r.label}: ${series.map((s, i) => `${s.name} ${r.values[i]}`).join(', ')}`)}">
+          <span class="viz-bar__track viz-bar__track--stack">${segs}</span><span class="viz-bar__value">${tot}</span></span></li>`;
+      }
+      return `<li><span class="viz-bars__label">${esc(r.label)}</span>${r.values.map((v, i) => `<span class="viz-bar" title="${esc(`${r.label} – ${series[i].name}: ${v}`)}">
+        <span class="viz-bar__track"><span class="viz-bar__fill" style="inline-size:${w(v)};background:${series[i].color}"></span></span>
+        <span class="viz-bar__value">${v}</span></span>`).join('')}</li>`;
+    }).join('')}</ul>`;
+    return `${legend}${list}${numbers([category, ...series.map((s) => s.name)], rows.map((r) => [r.label, ...r.values]))}`;
+  }
+
+  function vizFlow(label, stages) {
+    return `<ol class="viz-flow" aria-label="${esc(label)}">${stages.map((st) => `<li class="viz-flow__stage"><h3>${esc(st.title)}</h3>
+      <ul class="viz-flow__nodes">${st.nodes.map((n) => `<li${n.color ? ` style="border-inline-start-color:${n.color}"` : ''}>
+        <strong>${n.value}</strong><span>${esc(n.label)}${n.note ? `<span class="viz-flow__note">${esc(n.note)}</span>` : ''}</span></li>`).join('')}</ul></li>`).join('')}</ol>`;
+  }
+
+  function engagementQrCard(engs) {
+    const scanned = engs.filter((e) => (e.scans || 0) > 0);
+    const hidden = engs.length - scanned.length;
+    return `<section class="card"><h2 class="card__title">Engagement QR Results</h2>
+      ${vizBars('Engagement', [{ name: 'QR Scans', color: VIZ.blue }, { name: 'Registered', color: VIZ.orange }], scanned.map((e) => ({ label: `${e.name} – ${e.org}`, values: [e.scans || 0, e.registered || 0] })), { emptyText: 'No engagement QR code has been scanned yet.' })}
+      ${hidden > 0 ? `<p class="field__hint">${hidden} engagement(s) with no scan yet are not shown.</p>` : ''}</section>`;
+  }
+
+  function supplyDemandCard(state = 'Selangor') {
+    const rows = (D.DEMAND[state] || []).map(([job, vac, js]) => ({ label: job, values: [vac, js] })).sort((a, b) => b.values[0] - a.values[0]);
+    return `<section class="card"><h2 class="card__title">Job Demand and Talent Supply in ${esc(state)}</h2>
+      <p class="sub">High-demand jobs only.</p>
+      ${vizBars('Job', [{ name: 'Open Vacancies', color: VIZ.blue }, { name: 'Jobseekers Looking', color: VIZ.orange }], rows)}</section>`;
+  }
+
+  function talentDashboardCharts(talents, engs) {
+    const js = talents.filter((t) => t.status === 'Jobseeker').length;
+    const tl = talents.filter((t) => t.status === 'Talent').length;
+    return `<section class="card"><h2 class="card__title">Talent by Status</h2>
+        ${donutChart('Status', 'talent', [
+          { label: 'Became Jobseekers', value: js, color: VIZ.blue, href: '#/basket?f=Jobseeker' },
+          { label: 'Not Registered Yet', value: tl, color: VIZ.orange, href: '#/basket?f=Talent' },
+        ])}</section>
+      ${engagementQrCard(engs)}
+      ${supplyDemandCard('Selangor')}`;
+  }
+
+  function talentSupDashboardCharts(talents, uploads, engs) {
+    const defs = [
+      ['Approved', 'Approved', VIZ.blue],
+      ['Waiting for approval', 'Waiting for Approval', VIZ.orange],
+      ['Rejected', 'Rejected', VIZ.aqua],
+      ['Withdrawn', 'Withdrawn', VIZ.yellow],
+    ];
+    return `<section class="card"><h2 class="card__title">Uploads by Status</h2>
+        ${donutChart('Status', 'uploads', defs.map(([st, label, color]) => ({ label, color, value: uploads.filter((u) => u.status === st).length, href: st === 'Waiting for approval' ? '#/basket' : '#/uploads' })))}</section>
+      ${engagementQrCard(engs)}
+      ${supplyDemandCard('Selangor')}`;
+  }
+
+  function weekStartMs(iso) {
+    const t = d(iso);
+    const utc = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+    return utc - new Date(utc).getUTCDay() * 86400000;
+  }
+  function fmtUtcDM(ms) {
+    const t = new Date(ms);
+    return `${t.getUTCDate()} ${MONTHS[t.getUTCMonth()]}`;
+  }
+
+  function counsellingCharts(counsellorIds, ownerLabel) {
+    const inScope = (id) => counsellorIds.includes(id);
+    const cases = db.cases.filter((c) => inScope(c.counsellor) || (c.appointment && inScope(apptOwner(c))));
+    const heldCount = cases.reduce((n, c) => n + (c.sessions?.length || 0), 0);
+    const schedCount = cases.filter((c) => c.appointment?.status === 'Scheduled').length;
+    const noShowCount = cases.reduce((n, c) => n + (c.noShows || 0), 0);
+    const cancelCount = cases.reduce((n, c) => n + (c.cancelledAppts || 0), 0);
+
+    const now = nowISO();
+    const upcomingSlots = db.slots.filter((s) => inScope(s.counsellor) && s.at >= now);
+    const weeks = [...new Set(upcomingSlots.map((s) => weekStartMs(s.at)))].sort((a, b) => a - b).slice(0, 5);
+    const slotRows = weeks.map((wk) => {
+      const ws = upcomingSlots.filter((s) => weekStartMs(s.at) === wk);
+      return {
+        label: `${fmtUtcDM(wk)} – ${fmtUtcDM(wk + 6 * 86400000)}`,
+        values: [
+          ws.filter((s) => s.status === 'Open').length,
+          ws.filter((s) => s.status === 'Booked').length,
+          ws.filter((s) => s.status === 'Closed').length,
+        ],
+      };
+    });
+
+    const planCases = cases.filter((c) => c.actions?.length);
+    return `<section class="card"><h2 class="card__title">Appointments by Status</h2>
+        ${donutChart('Status', 'appointments', [
+          { label: 'Held', value: heldCount, color: VIZ.blue },
+          { label: 'Scheduled', value: schedCount, color: VIZ.orange },
+          { label: 'No-show', value: noShowCount, color: VIZ.aqua },
+          { label: 'Cancelled', value: cancelCount, color: VIZ.yellow },
+        ])}</section>
+      <section class="card"><h2 class="card__title">Career Action Plan Progress</h2>
+        ${vizBars('Case', [{ name: 'Done', color: VIZ.blue }, { name: 'To Do', color: VIZ.orange }],
+          planCases.map((c) => ({ label: `${c.jobseeker} (${c.id})`, values: [c.actions.filter((a) => a.status === 'Done').length, c.actions.filter((a) => a.status !== 'Done').length] })),
+          { stacked: true, emptyText: 'No career action plan yet.' })}</section>
+      <section class="card"><h2 class="card__title">Upcoming Slots by Week</h2>
+        <p class="sub">Weeks start on Sunday, Malaysia time. ${esc(ownerLabel)} slots from now on.</p>
+        ${vizBars('Week', [{ name: 'Open', color: VIZ.green }, { name: 'Booked', color: VIZ.navyBlue }, { name: 'Closed', color: VIZ.grey }],
+          slotRows, { stacked: true, emptyText: 'No upcoming slot.' })}</section>`;
+  }
 
   // ---------- Home and work basket by role ----------
   SCREENS.home = () => {
@@ -304,13 +521,11 @@
     const a = access(); const t = myTalent(); const js = t.filter((x) => x.status === 'Jobseeker').length;
     const next = upcomingEng();
     const body = `${chips(a.chips)}
-      <section class="card" style="background:var(--blue-soft);border-color:var(--blue-soft)"><div class="card__head"><div><p class="sub" style="color:var(--text)">Your referral code</p><p class="score__value" style="font-size:26px;margin-block-start:4px">${esc(a.referral)}</p></div>
-        <button type="button" class="icon-btn" style="background:#fff" data-act="copy" data-text="${esc(a.referral)}" aria-label="Copy referral code">${icon('copy', 20)}</button></div>
-        <p class="sub">Talent who come in through you are recorded under this code.</p></section>
       <div class="stats">
         ${stat('Talent under your code', t.length, '', '#/basket')}${stat('Became jobseekers', js, '', '#/basket?f=Jobseeker')}
         ${stat('Not registered yet', t.length - js, '', '#/basket?f=Talent')}${stat('Uploads waiting', myUploads().filter((u) => u.status === 'Waiting for approval').length, 'For approval', '#/uploads')}
       </div>
+      ${talentDashboardCharts(t, myEngagements())}
       <h2 class="h2">Talent workspace</h2>
       ${menu([['#/supply', 'chart', 'Supply and demand'], ['#/engagements', 'qr', 'Engagements', `${myEngagements().filter((e) => e.status === 'Active').length} active`], ['#/uploads', 'upload', 'Talent uploads'], ['#/invite', 'send', 'Job invitation'], ['#/invitations', 'form', 'Invitations sent']])}
       <div class="row row--between"><h2 class="h2">Upcoming engagements</h2><a class="link-btn" href="#/engagements">See all</a></div>
@@ -382,7 +597,7 @@
         <p class="sub">Scanning opens MYFutureJobs to sign in or register. After registering, the person sees their profile completeness.</p>
         <div class="grid-2"><button type="button" class="btn btn--soft" data-act="share-eng" data-id="${esc(e.id)}">Share</button><button type="button" class="btn btn--soft" data-act="download-qr" data-id="${esc(e.id)}">Download</button></div></section>`
         : notice('red', 'info', 'This engagement was cancelled. Its QR code no longer opens registration.')}
-      <section class="card"><h2 class="card__title">Details</h2><div class="details">${detail('Date', fmtDate(e.date))}${detail('State', e.state)}${detail('Registered by', youOr(e.ta))}${detail('Registered from QR', plural(e.registered, 'person', 'people'))}</div></section>
+      <section class="card"><h2 class="card__title">Details</h2><div class="details">${detail('Date', fmtDate(e.date))}${detail('State', e.state)}${detail('Registered by', youOr(e.ta))}${detail('QR scans', e.scans || 0)}${detail('Registered from QR', plural(e.registered, 'person', 'people'))}</div></section>
       <p class="field__hint">The QR code stays the same when you change the details.</p>`;
     const footer = own && e.status === 'Active' ? `<button type="button" class="btn btn--danger" data-act="cancel-eng" data-id="${esc(e.id)}">Cancel engagement</button><button type="button" class="btn btn--ghost" data-act="change-eng" data-id="${esc(e.id)}">Change details</button>` : '';
     return { html: layout({ top: topBack(e.id, '#/engagements'), body, footer }), after: () => e.status === 'Active' && qrSvg(engUrl(e)).then((s) => { const el = document.getElementById('qr'); if (el) el.innerHTML = s; }) };
@@ -468,6 +683,7 @@
     const body = `${chips(access().chips)}<h2 class="h1" style="font-size:20px">Talent supervision</h2>
       <div class="stats">${stat('Uploads waiting', waiting.length, 'For your approval', '#/basket', waiting.length ? 'red' : '')}${stat('Talent in scope', t.length)}
         ${stat('Became jobseekers', t.filter((x) => x.status === 'Jobseeker').length)}${stat('Active engagements', myEngagements().filter((e) => e.status === 'Active').length, '', '#/engagements')}</div>
+      ${talentSupDashboardCharts(t, myUploads(), myEngagements())}
       <div class="row row--between"><h2 class="h2">Waiting for your approval</h2><a class="link-btn" href="#/basket">See all</a></div>
       <div class="list">${waiting.map(uploadCard).join('') || empty('No uploads are waiting for you.')}</div>
       ${menu([['#/invitations', 'send', 'Job invitations in scope'], ['#/engagements', 'qr', 'Engagements in scope'], ['#/supply', 'chart', 'Supply and demand']])}`;
@@ -494,6 +710,7 @@
     const body = `${chips(access().chips)}<h2 class="h1" style="font-size:20px">My counselling</h2>
       <div class="stats">${stat('Booking requests', reqs.length, 'Waiting for you', '#/basket?tab=requests', reqs.length ? 'red' : '')}${stat('Open cases', open.length, '', '#/basket?tab=cases')}
         ${stat('Appointments today', appts.filter((c) => isToday(c.appointment.at)).length)}${stat('Average rating', rt.n ? rt.avg.toFixed(1) : '—', rt.n ? plural(rt.n, 'review') : 'No reviews yet')}</div>
+      ${counsellingCharts([session.user], `${counsellor(session.user).name}’s`)}
       <div class="row row--between"><h2 class="h2">Next 7 days</h2><a class="link-btn" href="#/basket">Work basket</a></div>
       <div class="list">${items.map((x) => x.html).join('') || empty('Nothing in the next 7 days.')}</div>
       ${menu([['#/slots', 'clock', 'My available slots']])}`;
@@ -584,6 +801,7 @@
     const rt = ratingOf(cases);
     const body = `${chips(access().chips)}<h2 class="h1" style="font-size:20px">Counsellor supervision</h2>
       <div class="stats">${stat('Counsellors', Object.keys(D.COUNSELLORS).length)}${stat('Appointments today', today.length, '', '#/basket')}${stat('Open cases', open.length, '', '#/cases')}${stat('Average rating', rt.n ? rt.avg.toFixed(1) : '—', rt.n ? plural(rt.n, 'review') : '', '#/reviews')}</div>
+      ${counsellingCharts(Object.keys(D.COUNSELLORS), 'Selangor counsellors’')}
       <div class="row row--between"><h2 class="h2">Today’s appointments</h2><a class="link-btn" href="#/basket">Appointments</a></div>
       <div class="list">${today.map((c) => apptItem(c, { showCounsellor: true })).join('') || empty('No appointments today.')}</div>
       ${menu([['#/basket', 'calendar', 'Appointments by day'], ['#/cases', 'folder', 'Counselling cases'], ['#/reviews', 'star', 'Reviews']])}`;
@@ -937,7 +1155,7 @@
         ${a ? notice('amber', 'info', '1 upcoming appointment will be cancelled and its slot freed. This does not count as the jobseeker’s cancellation. The jobseeker is asked for an optional review.') : notice('blue', 'info', 'The jobseeker is asked for an optional star rating and comment.')}
         ${sheetFoot('Close case', 'danger')}`, (fd, form) => {
         const reason = required(fd, form, 'reason', 'Enter the reason for closing.'); if (!reason) return false;
-        if (a) freeSlot(apptOwner(c), a.at);
+        if (a) { freeSlot(apptOwner(c), a.at); c.cancelledAppts = (c.cancelledAppts || 0) + 1; }
         Object.assign(c, { status: 'Closed', closedAt: nowISO(), closeReason: reason, appointment: null });
         log(c.history, `Closed the case: ${reason}`);
         save(); toast('Case closed. The jobseeker is asked for a review.');
@@ -1005,7 +1223,7 @@
       if (date < todayDate()) return fieldError(form, 'date', 'The date can’t be in the past.');
       if (e) { Object.assign(e, { name, org, date, state: fd.get('state') }); save(); toast('Engagement updated. The QR code is the same.'); return; }
       const id = nextId('eng', 'ENG');
-      db.engagements.unshift({ id, name, org, date, state: fd.get('state'), ta: session.user, status: 'Active', registered: 0 });
+      db.engagements.unshift({ id, name, org, date, state: fd.get('state'), ta: session.user, status: 'Active', scans: 0, registered: 0 });
       save(); go(`#/engagement/${id}`); toast(`${id} registered with its QR code.`);
     });
   }
