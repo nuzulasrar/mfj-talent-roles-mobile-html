@@ -226,7 +226,8 @@
     const n = unread();
     const isCounsellor = session?.dept === 'counselling' && role() === 'counsellor';
     const item = (key, href, label, ic) => `<a href="${href}"${active === key ? ' aria-current="page"' : ''}>${icon(ic, 22)}<span>${label}</span>${key === 'alerts' && n ? `<span class="tabbar__badge">${n}</span>` : ''}</a>`;
-    const third = isCounsellor ? item('slots', '#/slots', 'My Slots', 'calendar') : item('alerts', '#/alerts', 'Alerts', 'bell');
+    const isTalentOfficer = session?.dept === 'talent' && (role() === 'ta' || role() === 'sup');
+    const third = isCounsellor ? item('slots', '#/slots', 'My Slots', 'calendar') : isTalentOfficer ? item('referrals', '#/referrals', 'TA Referrals', 'people') : item('alerts', '#/alerts', 'Alerts', 'bell');
     return `<nav class="tabbar" aria-label="Main">${item('home', '#/home', 'Home', 'home')}${item('basket', '#/basket', 'Work basket', 'folder')}${third}${item('profile', '#/profile', 'Profile', 'user')}</nav>`;
   }
   const layout = ({ top = '', body = '', footer = '', nav = '' }) => `${top}<main class="view" id="view">${body}</main>${footer ? `<div class="footer">${footer}</div>` : ''}${nav ? tabbar(nav) : ''}`;
@@ -900,7 +901,7 @@
 
     return asBasket
       ? layout({ top: topTitle('TA Referral Tracking'), body, nav: 'basket' })
-      : layout({ top: topBack('TA Referral Tracking', '#/home'), body, nav: 'home' });
+      : layout({ top: topTitle('TA Referrals'), body, nav: 'referrals' });
   }
   SCREENS.referrals = () => referralsScreen(false);
 
@@ -971,7 +972,7 @@
       </section>
       <div class="list">${cards || empty('No matching referred cases.')}</div>`;
 
-    return layout({ top: topBack('Case Management Referrals', '#/home'), body, nav: 'home' });
+    return layout({ top: topTitle('TA Referrals'), body, nav: 'referrals' });
   };
 
   // ---------- Talent Uploads & Talent Detail ----------
@@ -987,7 +988,7 @@
       ${notice('blue', 'monitor', role() === 'ta' ? 'Upload a talent file on the web (Officer Portal). Here you can follow each upload and withdraw one that is waiting.' : 'Approve or reject each upload before the data is processed. Uploading the file stays on the web.')}
       ${filterBtns('upFilter', [['all', 'All', all.length], ['Waiting for approval', 'Waiting', all.filter((u) => u.status === 'Waiting for approval').length], ['Approved', 'Approved'], ['Rejected', 'Rejected']])}
       <div class="list">${list.map(uploadCard).join('') || empty('No uploads.')}</div>`;
-    return asBasket ? layout({ top: topTitle('TA Referrals & Uploads'), body, nav: 'basket' }) : layout({ top: topBack('Talent Uploads', '#/home'), body, nav: 'home' });
+    return asBasket ? layout({ top: topTitle('TA Referrals & Uploads'), body, nav: 'basket' }) : layout({ top: topTitle('TA Referrals'), body, nav: 'referrals' });
   }
   SCREENS.uploads = () => uploadsScreen(false);
 
