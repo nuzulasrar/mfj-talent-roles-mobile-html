@@ -20,10 +20,11 @@ Sign in from **Demo accounts** on the sign-in screen, or from the list beside th
 
 | Account | Role | What to try |
 | --- | --- | --- |
-| Aina binti Kassim | TA (Talent State, Selangor) | Copy the referral code, TA dashboard, correct a talent’s name or email, supply and demand, create an event, register or change or cancel an engagement and share its QR code, follow or withdraw uploads, send a job invitation |
-| Rohana binti Ismail | TA Supervisor in Talent and Counselling | Choose a department. Talent: approve or reject an upload (the system checks each IC number). Counselling: appointments by day, reassign an appointment on the same day, cases in scope, reviews |
-| Puan Sharifah binti Alwi | Counsellor | Accept or decline a booking request, manage an appointment (session result, reschedule, online meeting, no-show), add an action with an event invitation, close a case, export the report, available slots |
-| Encik Daniel Raj | Counsellor | Has today’s appointment that the supervisor can reassign |
+| Aina binti Kassim | TA (Talent State, Selangor) | Talent Acquisition dashboard & Event Calendar, Event & Create Event, Register Engagement (with AI Suggested Industry Demand & audience journey), TA Referral Records, Case Management Referrals (Review Case & Find Job sheets), Talent Match Hub, Talent Uploads, Talent Reports |
+| Faizal bin Omar | TA (Talent HQ, All states) | Same permissions as a state TA with national scope across all states in Talent Match Hub, Events, Engagements, and Talent Reports |
+| Rohana binti Ismail | TA Supervisor in Talent and Counselling | Choose a department. Talent: dashboard, Register Engagement, Case Management Referrals, Talent Match Hub (including Recommend Vacancy & Plan Acquisition), approve/reject uploads, Talent Reports. Counselling: appointments by day, reassign, cases, reviews, Counselling Reports |
+| Puan Sharifah binti Alwi | Counsellor | Accept or decline a booking request, manage an appointment (session result, reschedule, online meeting, no-show), add an action with an event invitation, close a case, export the report, interactive slot calendar, Counselling Reports |
+| Encik Daniel Raj | Counsellor | Has today’s appointment that the supervisor can reassign, interactive slot calendar, Counselling Reports |
 | Hasnah binti Yusuf | Caseworker | Refer a jobseeker to counselling, see EIS counselling results |
 
 A full run: as Rohana (Talent), approve **UP-2026-00019** (3 new talent, 1 already talent, 1 already a jobseeker), then as Aina see the new talent and the alert. As Puan Sharifah, record a session result for **Wong Mei Yee** (EIS), then as Hasnah see it in EIS counselling results.
