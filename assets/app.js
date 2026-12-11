@@ -24,6 +24,7 @@
         const fresh = D.seed();
         if (!Array.isArray(saved.events)) saved.events = fresh.events;
         if (!saved.cmState) saved.cmState = fresh.cmState;
+        seedHqApprovalExample(saved);
         D.CM_CASES.forEach((c) => {
           if (!saved.cmState[c.id]) saved.cmState[c.id] = fresh.cmState[c.id];
         });
@@ -42,10 +43,36 @@
             if (!saved.slots.some((x) => x.counsellor === s.counsellor && x.at === s.at)) saved.slots.push(s);
           });
         }
+        seedCounsellingParity(saved);
         return saved;
       }
     } catch { /* fall back to fresh data */ }
-    return D.seed();
+    const database = D.seed();
+    seedHqApprovalExample(database);
+    return seedCounsellingParity(database);
+  }
+  function seedHqApprovalExample(database) {
+    if (!Array.isArray(database.uploads) || database.uploads.some(x=>x.id==='UP-DEMO-HQ-JOHOR')) return;
+    database.uploads.push({id:'UP-DEMO-HQ-JOHOR',file:'johor_students_demo.csv',owner:'Johor Demo Training Partner',by:'faizal',
+      at:'2026-12-01T10:00',state:'Johor',consent:true,status:'Waiting for approval',
+      rows:[{name:'Johor Sample Candidate',ic:'991231010007',email:'johor-sample@example.test'}]});
+  }
+  function seedCounsellingParity(database) {
+    if (!Array.isArray(database.cases) || database.cases.some(c=>c.id==='CC-DEMO-MOBILE')) return database;
+    const day = (offset) => {
+      const date = new Date();
+      date.setDate(date.getDate()+offset);
+      const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA', {timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(date).map(p=>[p.type,p.value]));
+      return parts.year+'-'+parts.month+'-'+parts.day+'T10:00';
+    };
+    database.cases.push({id:'CC-DEMO-MOBILE',jobseeker:'Counselling Test Jobseeker',ic:'000000000000',state:'Selangor',
+      counsellor:'sharifah',status:'Open',type:'Face-to-face',opened:day(-18),eis:false,noShows:0,cancelledAppts:1,
+      sessions:[],actions:[],history:[],appointment:null,
+      pastAppointments:[{id:'demo-attended',at:day(-4),type:'Face-to-face',status:'Scheduled'},
+        {id:'demo-dna-notice',at:day(-3),type:'Face-to-face',status:'Scheduled'},
+        {id:'demo-dna-no-notice',at:day(-2),type:'Face-to-face',status:'Scheduled'},
+        {id:'demo-cancellation',at:day(-1),type:'Online',status:'Cancelled',cancelledBy:'Jobseeker',cancelReason:'Job interview clash (sample)'}]});
+    return database;
   }
   function save() { localStorage.setItem(DB_KEY, JSON.stringify(db)); }
   function loadSession() {
@@ -62,9 +89,9 @@
       calMonth: TODAY_KL.slice(0, 7), calDay: TODAY_KL,
       slotMonth: TODAY_KL.slice(0, 7), slotDay: TODAY_KL,
       refChannel: '', refMfj: '', refInc: '',
-      cmQuery: '',
+      cmQuery: '', cmStage: '', cmMonth: '', cmStatus: '',
       tmhState: 'Selangor', tmhQual: '', tmhSkill: '', tmhExp: '', tmhEmp: '', tmhPick: [],
-      trReport: 'engagement', trFrom: '2026-01-01', trTo: '2026-01-31', trState: '',
+      trReport: 'engagement', trFrom: '', trTo: '', trState: '',
       crPeriod: '2026-11', crState: '',
     });
   }
@@ -185,6 +212,8 @@
   // ---------- Talent rules ----------
   const myTalent = () => (role() === 'ta' ? db.talent.filter((t) => t.ta === session.user) : db.talent.filter((t) => inTalentScope(t.state)));
   const myUploads = () => (role() === 'ta' ? db.uploads.filter((u) => u.by === session.user) : db.uploads.filter((u) => inTalentScope(u.state)));
+  const mayDecideUpload = (u) => u && session?.dept === 'talent' && role() === 'sup' &&
+    myUploads().includes(u) && u.status === 'Waiting for approval';
   const myEngagements = () => (role() === 'ta' ? db.engagements.filter((e) => e.ta === session.user) : db.engagements.filter((e) => inTalentScope(e.state)));
   const myEvents = () => db.events.filter((e) => inTalentScope(e.state));
   const talentByIc = (ic) => db.talent.find((t) => t.ic === ic);
@@ -205,6 +234,43 @@
   const myRequests = () => db.requests.filter((r) => r.counsellor === session.user && r.status === 'Pending');
   const ratingOf = (cases) => { const r = cases.filter((c) => c.rating); return { n: r.length, avg: r.length ? r.reduce((s, c) => s + c.rating.stars, 0) / r.length : 0 }; };
   const upcoming = (c) => c.appointment && c.appointment.status === 'Scheduled' ? c.appointment : null;
+  const ATTENDANCE = ['Attended','DNA without notice','DNA with earlier notice'];
+  const FINAL_OUTCOMES = ['Career Objective Established','Improved Job Readiness','Able to Proceed Independently','Employment Secured',
+    'Jobseeker Withdrawn','Unable to Contact','Did Not Attend Without Notice'];
+  const assignedCounsellor = (c) => c && session?.dept==='counselling' && role()==='counsellor' && c.counsellor===session.user;
+  const pendingCancellation = (a) => a.status==='Cancelled' && a.cancelledBy==='Jobseeker' && !a.cancellationReviewedAt;
+  const cancellationPending = (c) => (c.pastAppointments||[]).some(pendingCancellation);
+  function archiveAppointment(c,a) {
+    const items=c.pastAppointments ||= [];
+    if (!a.id) a.id=crypto.randomUUID();
+    if (!items.some(row=>row.id===a.id)) items.push(a);
+    if (c.appointment===a) c.appointment=null;
+  }
+  function finishCounsellingCase(c,outcome,note) {
+    const scheduled=[...new Set([upcoming(c),...(c.pastAppointments||[]).filter(a=>a.status==='Scheduled')].filter(Boolean))];
+    for (const a of scheduled) {
+      freeSlot(a.by||c.counsellor,a.at);
+      a.status='Cancelled'; a.cancelledBy='Counsellor'; a.cancelReason='Case closed';
+      archiveAppointment(c,a);
+    }
+    c.cancelledAppts=(c.cancelledAppts||0)+scheduled.length;
+    Object.assign(c,{status:'Closed',closedAt:nowISO(),finalOutcome:outcome,closeReason:outcome,closingNotes:note||''});
+  }
+  function counsellingAppointmentRows(c) {
+    const items=[...new Set([upcoming(c),...(c.pastAppointments||[])].filter(Boolean))].sort((a,b)=>b.at.localeCompare(a.at));
+    return items.map(a=>{
+      const label=pendingCancellation(a)?'Cancellation to review':a.cancellationReviewedAt?'Cancellation reviewed':a.attendance||a.status;
+      const row=esc(a.id||'current');
+      const can=assignedCounsellor(c)&&c.status==='Open';
+      return `<section class="card"><div class="card__head"><h3 class="card__title">${esc(fmtDT(a.at))}</h3>${pill(label,pendingCancellation(a)?'amber':a.attendance==='Attended'?'green':'blue')}</div>
+        <p class="sub">${esc(a.type)}</p>
+        ${a.cancelReason ? `<p>${esc(a.cancelReason)}</p>` : ''}
+        ${a.nextActionPlan ? `<p><strong>Shared next action:</strong> ${esc(a.nextActionPlan)}</p>` : ''}
+        ${a.sessionNote && assignedCounsellor(c) ? `<details><summary>Private counsellor note</summary><p>${esc(a.sessionNote)}</p></details>` : ''}
+        ${can&&pendingCancellation(a)?`<button class="btn btn--ghost btn--sm" type="button" data-act="review-cancellation" data-id="${esc(c.id)}" data-appointment="${row}">Review cancellation</button>`:''}
+        ${can&&a.status==='Scheduled'?`<button class="btn btn--ghost btn--sm" type="button" data-act="record-attendance" data-id="${esc(c.id)}" data-appointment="${row}">Record attendance</button>`:''}</section>`;
+    }).join('') || empty('No appointments recorded.');
+  }
 
   // ---------- Alerts ----------
   function addAlert(user, dept, iconName, title, body, link, kind) {
@@ -654,7 +720,7 @@
         ['#/events', 'event', 'Event', `${myEvents().length}`],
         ['#/engagements', 'qr', 'Engagement', `${activeEngCount} active`],
         ['#/referrals', 'people', 'TA Referrals', `${D.REFERRAL_RECORDS.length}`],
-        ['#/cm-referrals', 'folder', 'Case Management Referrals', `${D.CM_CASES.length}`],
+        ['#/cm-referrals', 'folder', 'Case Management Referrals', `${obVisible().length}`],
         ['#/talent-match', 'match', 'Talent Match Hub', '4 sectors'],
         ['#/uploads', 'upload', 'Talent Uploads', waitingUploads.length ? `${waitingUploads.length} waiting` : `${myUploads().length}`],
         ['#/reports', 'chart', 'Reports'],
@@ -714,9 +780,10 @@
     const planCases = cases.filter((c) => c.actions?.length);
     return `<section class="card"><h2 class="card__title">Appointments by Status</h2>
         ${donutChart('Status', 'appointments', [
-          { label: 'Held', value: heldCount, color: VIZ.blue },
+          { label: 'Attended', value: heldCount, color: VIZ.blue },
           { label: 'Scheduled', value: schedCount, color: VIZ.orange },
-          { label: 'No-show', value: noShowCount, color: VIZ.aqua },
+          { label: 'DNA without notice', value: noShowCount, color: VIZ.aqua },
+          { label: 'DNA with earlier notice', value: cases.reduce((n,c)=>n+(c.pastAppointments||[]).filter(a=>a.attendance==='DNA with earlier notice').length,0), color: VIZ.grey },
           { label: 'Cancelled', value: cancelCount, color: VIZ.yellow },
         ])}</section>
       <section class="card"><h2 class="card__title">Career Action Plan Progress</h2>
@@ -826,6 +893,7 @@
     const items = [
       ['records', '#/referrals', 'TA Referral Records'],
       ['cm', '#/cm-referrals', 'Case Management Referrals'],
+      ['ob', '#/ob-monitoring', 'OB Monitoring'],
       ['uploads', '#/uploads', 'Talent Uploads'],
     ];
     return `<nav class="tabs" role="tablist" aria-label="TA Referrals" style="margin-block-start:0">${items.map(([k, href, label]) => `<a role="tab" href="${href}" aria-selected="${activeKey === k}">${esc(label)}</a>`).join('')}</nav>`;
@@ -906,74 +974,63 @@
   SCREENS.referrals = () => referralsScreen(false);
 
   // ---------- Case Management Referrals (#/cm-referrals) ----------
-  function cmStatusOf(s) {
-    if (s.recommendation === 'Recommend Case Closure') return { label: 'Closure Recommended', tone: 'green' };
-    if (s.recommendation === 'Continue Follow-Up') return { label: 'Follow-Up Continued', tone: 'blue' };
-    if (s.month >= 6 && (!s.assessment || !s.recommendation)) return { label: 'Assessment Due', tone: 'amber' };
-    if (s.month >= 6) return { label: 'Assessed · Awaiting Decision', tone: 'blue' };
-    return { label: 'Active Monitoring', tone: '' };
+  const OB_STAGES = { IM: ['Initial Monitoring', 6], E1: ['Extension 1', 3], E2: ['Extension 2', 3] };
+  const obStage = (record) => Object.hasOwn(OB_STAGES, record?.stage) ? record.stage : 'IM';
+  const obLength = (record) => OB_STAGES[obStage(record)][1];
+  const obMonthLabel = (record) => obStage(record) === 'IM' ? 'Month ' + record.month : obStage(record) + '-M' + record.month;
+  function obVisible() {
+    if (session?.dept !== 'talent' || !['ta', 'sup'].includes(role())) return [];
+    return D.CM_CASES.filter((c) => inTalentScope(c.state) && (role() === 'sup' || c.owner === session.user));
   }
-
+  const scopedObById = (id) => obVisible().find((item) => item.id === id);
+  function cmStatusOf(record) {
+    if (record.recommendation === 'Recommend Case Closure') return { label: 'Closure Recommended', tone: 'green' };
+    if (record.recommendation === 'Continue Follow-Up') return { label: 'Follow-Up Continued', tone: 'blue' };
+    if (record.month >= obLength(record)) return { label: 'Assessment Due', tone: 'amber' };
+    return { label: obStage(record) === 'IM' ? 'Active Monitoring' : 'Extended Monitoring', tone: 'blue' };
+  }
   function cmBar(lbl, val, goal, display) {
-    const pct = Math.min(100, Math.round((val / goal) * 100));
-    return `<div class="m-cm-bar">
-      <span class="m-cm-bar__lbl">${esc(lbl)}</span>
-      <strong>${esc(display)}</strong>
-      <span class="bar bar--green"><span style="inline-size:${pct}%"></span></span>
-    </div>`;
+    return `<div class="m-cm-bar"><div class="row row--between"><span class="small">${esc(lbl)}</span><strong>${esc(display)}</strong></div>
+      <progress aria-label="${esc(lbl)}" max="${goal}" value="${Math.min(goal,val)}" style="width:100%"></progress></div>`;
   }
-
-  SCREENS['cm-referrals'] = () => {
+  function obScreen(dedicated) {
     if (session.dept !== 'talent') return SCREENS.home();
-    const q = ui.cmQuery.trim().toLowerCase();
-    const rows = D.CM_CASES.filter((c) => !q || [c.id, c.name, c.occupation, c.state].join(' ').toLowerCase().includes(q));
-
+    const all = obVisible();
+    const stage = ui.cmStage;
+    const rows = all.filter((c) => {
+      const p = db.cmState[c.id];
+      const q = ui.cmQuery.trim().toLowerCase();
+      return (!q || [c.id,c.name,c.occupation,c.state].some((x) => String(x).toLowerCase().includes(q)))
+        && (!stage || obStage(p) === stage)
+        && (!ui.cmMonth || Number(ui.cmMonth) === p.month)
+        && (!ui.cmStatus || cmStatusOf(p).label === ui.cmStatus);
+    }).sort((a,b) => b.receivedOn.localeCompare(a.receivedOn));
     const cards = rows.map((c) => {
-      const s = db.cmState[c.id];
-      const st = cmStatusOf(s);
-      const overdue = s.month >= 6 && (s.interviews < 2 || s.sessions < 2);
-      const assessPill = s.assessment ? pill(s.assessment, s.assessment === 'Not Motivated' ? 'amber' : 'green') : pill('Pending Officer Review');
-      const recPill = s.recommendation
-        ? pill(s.recommendation, s.recommendation === 'Recommend Case Closure' ? 'green' : 'blue')
-        : overdue ? pill('Follow-up required', 'amber') : pill('In Monitoring');
-
-      return `<section class="m-cm-card">
-        <div class="row row--between">
-          <span class="case-card__ref">${esc(c.id)}</span>
-          <div class="chips">${pill('OB Public', 'blue')}${pill(st.label, st.tone)}</div>
-        </div>
-        <div>
-          <p class="h2" style="font-size:14.5px">${esc(c.name)}</p>
-          <p class="small muted">${esc(c.occupation)} · ${esc(c.state)}</p>
-        </div>
-        <div class="m-cm-bars">
-          ${cmBar('TA Monitoring', s.month, 6, `Month ${s.month}/6`)}
-          ${cmBar('Interviews', s.interviews, 2, `${s.interviews} / 2`)}
-          ${cmBar('Sessions', s.sessions, 2, `${s.sessions} / 2`)}
-        </div>
-        <div class="chips">${assessPill}${recPill}</div>
-        <div class="m-vac-card__actions">
-          <button type="button" class="btn btn--primary btn--sm" data-act="review-cm" data-id="${esc(c.id)}">Review Case</button>
-          <button type="button" class="btn btn--ghost btn--sm" data-act="find-job-cm" data-id="${esc(c.id)}">Find Job</button>
-        </div>
-      </section>`;
-    }).join('');
-
-    const body = `${referralSubTabs('cm')}
-      <div class="stats">
-        ${stat('Case Referrals', D.CM_CASES.length, '', '', 'blue', 'handshake')}
-        ${stat('Referred Status', 'OB Public', '', '', 'blue', 'badge')}
-        ${stat('TA Monitoring Targets', '2 + 2', 'Interviews + Employability Sessions', '', 'green', 'fact_check')}
-      </div>
-      <section class="card">
-        <h2 class="card__title">OB Public (TA 6-Month Monitoring)</h2>
-        <p class="sub">Interested jobseekers become <b>OB Public</b>. During the new six-month TA monitoring period, the minimum is <b>2 attended job interviews</b> and <b>2 attended employability sessions</b>. After six months, the Talent Officer may assess motivation and recommend case closure or further follow-up, supported by evidence.</p>
-        ${search('Search case reference, name or occupation', 'cmQuery', ui.cmQuery)}
-      </section>
-      <div class="list">${cards || empty('No matching referred cases.')}</div>`;
-
-    return layout({ top: topTitle('TA Referrals'), body, nav: 'referrals' });
-  };
+      const p = db.cmState[c.id]; const st = cmStatusOf(p);
+      return `<section class="m-cm-card"><div class="row row--between"><span class="case-card__ref">${esc(c.id)}</span>${pill(st.label,st.tone)}</div>
+        <p class="h2">${esc(c.name)}</p><p class="small muted">${esc(c.occupation)} · ${esc(c.state)} · Received ${esc(fmtDate(c.receivedOn))}</p>
+        <div class="chips">${pill(OB_STAGES[obStage(p)][0],'blue')}${pill(obMonthLabel(p))}</div>
+        <div class="m-cm-bars">${cmBar('TA Monitoring',p.month,obLength(p),`${p.month}/${obLength(p)}`)}
+        ${cmBar('Interviews',p.interviews,2,`${p.interviews}/2`)}${cmBar('Sessions',p.sessions,2,`${p.sessions}/2`)}</div>
+        <p class="small muted">${plural((p.recommended || []).length,'vacancy recommendation')}</p>
+        <div class="m-vac-card__actions"><button type="button" class="btn btn--primary btn--sm" data-act="review-cm" data-id="${esc(c.id)}">Review Case</button>
+        <button type="button" class="btn btn--ghost btn--sm" data-act="find-job-cm" data-id="${esc(c.id)}">Find Jobs</button></div></section>`;
+    });
+    const filter = (key,label,options) => `<label class="field"><span class="field__label">${label}</span>${select(key, options,ui[key],`data-change="${key}"`)}</label>`;
+    const max = stage ? OB_STAGES[stage][1] : 6;
+    const statuses = [...new Set(all.map((c) => cmStatusOf(db.cmState[c.id]).label))];
+    const body = referralSubTabs(dedicated ? 'ob' : 'cm') + `<h2 class="h2">${dedicated ? 'OB Monitoring' : 'Case Management Referrals'}</h2>
+      <p class="sub">Initial monitoring is six months. Extension 1 and Extension 2 are three months each. Assessment is available at the end of each stage.</p>
+      <div class="stats">${stat('Case referrals',all.length)}${stat('Assessment due',all.filter(c=>cmStatusOf(db.cmState[c.id]).label==='Assessment Due').length)}</div>
+      <div class="m-filter-card">${search('Search case reference, name or occupation', 'cmQuery', ui.cmQuery)}
+        <div class="grid-2">${filter('cmStage','Monitoring stage',[['','All stages'],...Object.entries(OB_STAGES).map(([code,v])=>[code,v[0]])])}
+        ${filter('cmMonth','Monitoring month',[['','All months'],...Array.from({length:max},(_,i)=>[String(i+1),stage && stage !== 'IM' ? stage+'-M'+(i+1) : 'Month '+(i+1)])])}</div>
+        ${filter('cmStatus','Case status',[['','All statuses'],...statuses.map(x=>[x,x])])}</div>
+      <div class="list">${cards.join('') || empty('No referred cases match these filters in your scope.')}</div>`;
+    return layout({ top: topTitle(dedicated ? 'OB Monitoring' : 'TA Referrals'), body, nav:'referrals' });
+  }
+  SCREENS['cm-referrals'] = () => obScreen(false);
+  SCREENS['ob-monitoring'] = () => obScreen(true);
 
   // ---------- Talent Uploads & Talent Detail ----------
   function uploadCard(u) {
@@ -995,7 +1052,7 @@
   SCREENS.upload = (r) => {
     const u = db.uploads.find((x) => x.id === r.parts[1]);
     const back = role() === 'sup' ? '#/basket' : '#/uploads';
-    if (!u || !myUploads().includes(u)) return noAccess('Upload', 'This upload is not in your data scope.', back);
+    if (session.dept !== 'talent' || !u || !myUploads().includes(u)) return noAccess('Upload', 'This upload is not in your data scope.', back);
     const OUT = { 'New talent': 'green', 'Already talent': 'amber', 'Already a jobseeker': '' };
     const rows = u.rows.map((x, i) => `<div class="person"><span class="muted small" style="inline-size:14px">${i + 1}</span><span class="person__text"><span class="person__name" style="display:block">${esc(x.name)}</span><span class="person__meta">IC ${esc(x.ic)}</span></span>${x.outcome ? pill(x.outcome, OUT[x.outcome]) : pill('Valid', 'green')}</div>`).join('')
       + (u.errors || []).map((x) => `<div class="person"><span class="muted small" style="inline-size:14px">${x.row}</span><span class="person__text"><span class="person__name" style="display:block">${esc(x.name)}</span><span class="person__meta">IC ${esc(x.ic)}</span></span>${pill(x.error, 'red')}</div>`).join('');
@@ -1035,7 +1092,8 @@
   SCREENS.invite = () => { go('#/talent-match'); return ''; };
   SCREENS.invitations = () => { go('#/talent-match'); return ''; };
 
-  function renderMatchedVacancyCard(mv, state, detailAct, extraAttrs = '') {
+  function renderMatchedVacancyCard(mv, state, detailAct, extraAttrs = '', obCase = null) {
+    const recommended = obCase && db.cmState[obCase.id].recommended?.includes(mv.id);
     return `<div class="m-vac-card">
       <div class="m-vac-card__top">
         ${companyLogoSvg(mv.company)}
@@ -1052,7 +1110,8 @@
       <div>${pill(`✓ ${mv.matchReason}`, 'green')}</div>
       <div class="m-vac-card__actions">
         <button type="button" class="btn btn--ghost btn--sm" data-act="${detailAct}" data-title="${esc(mv.title)}" data-company="${esc(mv.company)}" data-salary="${esc(mv.salary)}" data-score="${mv.matchScore}" data-reason="${esc(mv.matchReason)}" data-state="${esc(state)}" ${extraAttrs}>View Job Detail</button>
-        <button type="button" class="btn btn--primary btn--sm" data-act="recommend-vacancy" data-title="${esc(mv.title)}" data-company="${esc(mv.company)}">Recommend Vacancy</button>
+        <button type="button" class="btn btn--primary btn--sm" data-act="recommend-vacancy" data-title="${esc(mv.title)}" data-company="${esc(mv.company)}"
+          ${obCase ? `data-ob-case="${esc(obCase.id)}" data-ob-vacancy="${esc(mv.id)}"` : ''}${recommended ? ' disabled' : ''}>${recommended ? 'Recommended' : 'Recommend Vacancy'}</button>
       </div>
     </div>`;
   }
@@ -1238,80 +1297,94 @@
     return SCREENS.home();
   };
 
+  const TA_REPORT_OPTIONS = [['engagement','Engagement Programme Performance'],['event','Event Programme Performance'],['cm','Case Management Referrals']];
+  const stateMatches = (state) => !ui.trState || state === ui.trState;
+  const dateMatches = (value) => {
+    const date = String(value || '').slice(0,10);
+    return (!ui.trFrom && !ui.trTo) || !!date && (!ui.trFrom || date >= ui.trFrom) && (!ui.trTo || date <= ui.trTo);
+  };
+  const reportCsv = (rows) => '\uFEFF' + rows.map(row=>row.map(value=>{
+    let text=String(value ?? '');
+    if (/^[=+\-@\t\r]/.test(text)) text="'"+text;
+    return '"'+text.replaceAll('"','""')+'"';
+  }).join(',')).join('\n');
+  function talentReportRows() {
+    if (session?.dept !== 'talent' || !['ta','sup'].includes(role())) return [];
+    if (ui.trFrom && ui.trTo && ui.trFrom > ui.trTo) return [];
+    if (ui.trReport === 'cm') return obVisible().filter(x=>stateMatches(x.state)&&dateMatches(x.receivedOn)).map(x=>{
+      const s=db.cmState[x.id];
+      return [x.id,x.name,x.state,x.receivedOn,OB_STAGES[obStage(s)][0],obMonthLabel(s),cmStatusOf(s).label,(s.recommended||[]).length,x.snapshot?.apps ?? null,
+        s.recommendation === 'Recommend Case Closure' ? 'Yes':'No'];
+    });
+    const engagements=ui.trReport === 'engagement';
+    const records=engagements ? myEngagements().filter(x=>x.status !== 'Cancelled') : myEvents();
+    return records.filter(x=>stateMatches(x.state)&&dateMatches(x.date)).map(x=>[x.name,x.date,x.state,x.partnerCategory??null,x.audience??null,
+      Number.isFinite(x.registered) ? x.registered : null]);
+  }
+  const TA_CM_HEADERS=['Case','Jobseeker','State','Received Date','Stage','Monitoring Month','Case Status','Vacancies Recommended','Applications','Closure Recommended'];
+  const TA_PROGRAMME_HEADERS=['Programme','Date','State','Partner Category','Audience','Registrations'];
   function talentReportsScreen() {
-    const states = scopedStates();
-    const rep = D.TALENT_REPORTS.find((r) => r.id === ui.trReport) || D.TALENT_REPORTS[0];
-    const stateRows = ui.trState ? rep.byState.filter((r) => r.label === ui.trState) : rep.byState;
-
-    const body = `<p class="sub">View your talent activities and performance</p>
+    const cm=ui.trReport==='cm';
+    const invalid=ui.trFrom && ui.trTo && ui.trFrom > ui.trTo;
+    const rows=talentReportRows();
+    const table=(heads,data)=>`<div class="parity-table-scroll" tabindex="0" role="region" aria-label="Report data"><table class="parity-table"><thead><tr>
+      ${heads.map(x=>`<th scope="col">${esc(x)}</th>`).join('')}</tr></thead><tbody>${data.map(r=>`<tr>${r.map(x=>`<td>${esc(x??'Not recorded')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const rollup=(index,label)=>{
+      const count=new Map();
+      for (const row of rows) { const key=row[index]||'Not recorded'; count.set(key,(count.get(key)||0)+1); }
+      return `<section class="card"><h2 class="card__title">${label}</h2>${vizBars(label,[{name:'Programmes',color:VIZ.blue}],
+        Array.from(count,([label,value])=>({label,values:[value]})))}</section>`;
+    };
+    const body=`<p class="sub">View records stored in this mobile demo. Date, state and scope filters also apply to CSV export.</p>
       <div class="m-filter-card">
-        <div class="field">
-          <label class="field__label" for="f-tr-rep">Report</label>
-          <select class="select" id="f-tr-rep" data-change="trReport">
-            ${D.TALENT_REPORTS.map((r) => `<option value="${r.id}"${r.id === rep.id ? ' selected' : ''}>${esc(r.title)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="grid-2">
-          <div class="field"><label class="field__label" for="f-tr-from">From Date</label><input class="input" id="f-tr-from" type="date" value="${esc(ui.trFrom)}" data-change="trFrom"></div>
-          <div class="field"><label class="field__label" for="f-tr-to">To Date</label><input class="input" id="f-tr-to" type="date" value="${esc(ui.trTo)}" data-change="trTo"></div>
-        </div>
-        <div class="field">
-          <label class="field__label" for="f-tr-st">State</label>
-          <select class="select" id="f-tr-st" data-change="trState">
-            <option value="">All states in my data scope</option>
-            ${states.map((s) => `<option value="${esc(s)}"${ui.trState === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
-          </select>
-        </div>
-        <button type="button" class="btn btn--primary btn--sm btn--block" data-act="export-talent-report">${icon('download', 16)} Export Report</button>
-      </div>
-      <div class="stats">
-        ${stat('Total Programmes', rep.totalProgrammes, '', '', 'blue', 'calendar_month')}
-        ${stat('Total Registrations', rep.totalRegistrations, '', '', 'green', 'how_to_reg')}
-      </div>
-      <section class="card">
-        <h2 class="card__title">Programmes by State</h2>
-        ${vizBars('State', [{ name: 'Programmes', color: VIZ.blue }], stateRows.map((r) => ({ label: r.label, values: [r.value] })), { emptyText: 'No programmes recorded for this state.' })}
-      </section>
-      <section class="card">
-        <h2 class="card__title">By Partner Category</h2>
-        ${vizBars('Partner Category', [{ name: 'Programmes', color: VIZ.aqua }], rep.byPartner.map((r) => ({ label: r.label, values: [r.value] })))}
-      </section>
-      <section class="card">
-        <h2 class="card__title">By Target Audience</h2>
-        ${vizBars('Target Audience', [{ name: 'Programmes', color: VIZ.orange }], rep.byAudience.map((r) => ({ label: r.label, values: [r.value] })))}
-      </section>
-      <section class="card">
-        <h2 class="card__title">Registrations by Programme</h2>
-        <div class="people">${rep.programmes.map((p) => `<div class="person"><span class="person__text"><span class="person__name">${esc(p.name)}</span></span><strong style="color:var(--navy)">${p.registrations}</strong></div>`).join('')}</div>
-      </section>`;
-
-    return layout({ top: topBack('Talent Reports', '#/home'), body });
+      ${field('trReport','Report',select('trReport',TA_REPORT_OPTIONS,ui.trReport,'data-change="trReport"'))}
+      <div class="grid-2">
+      ${field('trFrom','From Date',`<input class="input" id="f-trFrom" type="date" value="${esc(ui.trFrom)}" data-change="trFrom">`)}
+      ${field('trTo','To Date',`<input class="input" id="f-trTo" type="date" value="${esc(ui.trTo)}" data-change="trTo">`)}</div>
+      ${field('trState','State',select('trState',[['','All states in my scope'],...scopedStates().map(x=>[x,x])],ui.trState,'data-change="trState"'))}
+      <button class="btn btn--primary btn--block" type="button" data-act="export-talent-report"${invalid ? ' disabled' : ''}>Export Report</button></div>
+      ${invalid ? notice('amber','info','From Date must be on or before To Date.') : !rows.length ? empty('No records match these filters.') : cm ?
+        `<div class="stats">${stat('Received',rows.length)}${stat('Vacancies Recommended',rows.reduce((n,r)=>n+r[7],0))}
+          ${stat('Recorded Applications',rows.reduce((n,r)=>n+(r[8]??0),0))}${stat('Closure Recommended',rows.filter(r=>r[9]==='Yes').length)}</div>
+        <section class="card"><h2 class="card__title">Case Management Referrals</h2>${table(TA_CM_HEADERS,rows)}</section>` :
+        `<div class="stats">${stat('Total Programmes',rows.length)}${stat('Recorded Registrations',rows.some(x=>x[5]!=null)?rows.reduce((n,r)=>n+(r[5]??0),0):'—')}</div>
+        ${rollup(2,'Programmes by State')}${ui.trReport==='engagement'?rollup(3,'By Partner Category')+rollup(4,'By Target Audience'):''}
+        <section class="card"><h2 class="card__title">Registrations by Programme</h2>${table(TA_PROGRAMME_HEADERS,rows)}</section>`}`;
+    return layout({top:topBack('Talent Reports','#/home'),body});
   }
 
-  function counsellingReportsScreen() {
+  function counsellingReportMetrics() {
     const availStates = access().scopeType === 'state' ? scopedStates() : D.ALL_STATES;
+    const state = availStates.includes(ui.crState) ? ui.crState : '';
     const base = D.COUNSELLING_PERIODS.find((p) => p.id === ui.crPeriod) || D.COUNSELLING_PERIODS[0];
-    const scale = ui.crState ? (D.COUNSELLING_STATE_WEIGHTS[ui.crState] || 0.15) : 1;
+    const scale = state ? (D.COUNSELLING_STATE_WEIGHTS[state] || 0.15) : 1;
     const sc = (n) => Math.max(1, Math.round(n * scale));
 
-    const bookingReq = ui.crState ? sc(base.bookingRequests) : base.bookingRequests;
-    const accepted = ui.crState ? Math.round(bookingReq * (base.accepted / base.bookingRequests)) : base.accepted;
+    const bookingReq = state ? sc(base.bookingRequests) : base.bookingRequests;
+    const accepted = state ? Math.round(bookingReq * (base.accepted / base.bookingRequests)) : base.accepted;
     const unable = Math.max(0, bookingReq - accepted);
     const accPct = Math.round((accepted / bookingReq) * 100);
     const unPct = 100 - accPct;
 
-    const attended = ui.crState ? sc(base.attended) : base.attended;
-    const cancellations = ui.crState ? sc(base.cancellations) : base.cancellations;
-    const closedLim = ui.crState ? sc(base.closedAtLimit) : base.closedAtLimit;
-    const totalSess = ui.crState ? sc(base.totalSessions) : base.totalSessions;
-    const followUps = ui.crState ? sc(base.followUps) : base.followUps;
+    const attended = state ? sc(base.attended) : base.attended;
+    const cancellations = state ? sc(base.cancellations) : base.cancellations;
+    const closedLim = state ? sc(base.closedAtLimit) : base.closedAtLimit;
+    const totalSess = state ? sc(base.totalSessions) : base.totalSessions;
+    const followUps = state ? sc(base.followUps) : base.followUps;
+    const ratings = state ? base.counsellorRatings.filter(row=>D.USERS.some(user=>user.name===row.name &&
+      user.access.some(a=>a.dept==='counselling' && a.role==='counsellor' && a.state===state))) : base.counsellorRatings;
+    return {availStates,state,base,bookingReq,accepted,unable,accPct,unPct,attended,cancellations,closedLim,totalSess,followUps,ratings};
+  }
+
+  function counsellingReportsScreen() {
+    const {availStates,state,base,bookingReq,accepted,unable,accPct,unPct,attended,cancellations,closedLim,totalSess,followUps,ratings}=counsellingReportMetrics();
 
     const cardHead = (icName, tone, title, sub) => `<div class="m-cr-head">
       <span class="m-cr-icon${tone === 'green' ? ' m-cr-icon--green' : ''}" aria-hidden="true">${MAT_ICONS[icName]}</span>
       <div><h2 class="card__title">${esc(title)}</h2><p class="small muted">${esc(sub)}</p></div>
     </div>`;
 
-    const body = `<p class="sub">View counselling performance and key metrics</p>
+    const body = `<p class="sub">${state ? 'State counts are demo estimates. Rates and overall rating are period reference values.' : 'Counselling performance and key metrics from the demo snapshot.'}</p>
       <div class="m-filter-card">
         <div class="field">
           <label class="field__label" for="f-cr-per">Date Range</label>
@@ -1323,7 +1396,7 @@
           <label class="field__label" for="f-cr-st">State</label>
           <select class="select" id="f-cr-st" data-change="crState">
             <option value="">All States</option>
-            ${availStates.map((s) => `<option value="${esc(s)}"${ui.crState === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
+            ${availStates.map((s) => `<option value="${esc(s)}"${state === s ? ' selected' : ''}>${esc(s)}</option>`).join('')}
           </select>
         </div>
         <button type="button" class="btn btn--primary btn--sm btn--block" data-act="export-counselling-report">${icon('download', 16)} Export Report</button>
@@ -1397,7 +1470,7 @@
           <span class="m-cr-kpi__trend">▲ ${esc(base.ratingTrend)}</span>
         </div>
         <div class="m-rating-bars" style="padding-block-start:6px;border-block-start:1px solid var(--line)">
-          ${vizBars('Counsellor', [{ name: 'Rating', color: VIZ.blue }], base.counsellorRatings.map((c) => ({ label: c.name, values: [c.score] })), { max: 5, ticks: [1, 2, 3, 4, 5], hideTable: true })}
+          ${vizBars('Counsellor', [{ name: 'Rating', color: VIZ.blue }], ratings.map((c) => ({ label: c.name, values: [c.score] })), { max: 5, ticks: [1, 2, 3, 4, 5], hideTable: true })}
         </div>
       </section>`;
 
@@ -1433,7 +1506,7 @@
   function caseCard(c) {
     const next = upcoming(c);
     const done = c.actions.filter((a) => a.status === 'Done').length;
-    const tone = c.status === 'Open' ? pill('Open', 'blue') : pill('Closed');
+    const tone = c.status === 'Open' ? (cancellationPending(c) ? pill('Cancellation to review','amber') : pill('Open', 'blue')) : pill('Closed');
     const line1 = role() === 'sup' ? `${counsellor(c.counsellor).name} · ${c.type}` : `${c.type}${next ? ` · next ${fmtDM(next.at)}, ${fmtTime(next.at)}` : c.status === 'Closed' ? ` · closed ${fmtDM(c.closedAt)}` : ' · no appointment set'}`;
     const line2 = c.status === 'Closed' ? `${c.closeReason}${c.rating ? ` · rated ${plural(c.rating.stars, 'star')}` : ''}` : role() === 'sup' ? `${next ? `Next ${isToday(next.at) ? 'today' : fmtDM(next.at)}, ${fmtTime(next.at)} · ` : ''}actions ${done} of ${c.actions.length}` : `Actions done ${done} of ${c.actions.length} · opened ${fmtDM(c.opened)}`;
     return card(`#/cc/${encodeURIComponent(c.id)}`, c.id, tone, c.jobseeker, line1, line2);
@@ -1475,7 +1548,9 @@
       <div class="chips">${c.status === 'Open' ? pill('Open', 'blue') : pill('Closed')}${c.eis ? pill('EIS', 'green') : ''}</div><nav class="tabs" role="tablist" aria-label="Case sections">${tabs}</nav></div>`;
     const ro = role() === 'sup' ? notice('blue', 'info', 'Read only. The counsellor manages this case.') : '';
     const actions = `<section class="card" style="padding-block-end:4px"><div class="card__head"><h2 class="card__title">Career action plan</h2><span class="sub">${done} of ${c.actions.length} done</span></div>
-      <div class="people">${c.actions.map((a) => `<div class="person"><span class="person__text"><span class="detail__value" style="display:block">${esc(a.text)}</span>${a.event ? `<span class="person__meta">Event invitation: ${esc(db.events.find((e) => e.id === a.event)?.name || a.event)}</span>` : ''}</span>${a.status === 'Done' ? pill('Done', 'green') : pill('To do', 'amber')}</div>`).join('') || empty('No actions yet.')}</div></section>`;
+      <div class="people">${c.actions.map((a) => `<div class="person"><span class="person__text"><span class="detail__value" style="display:block">${esc(a.text)}</span>${a.event ? `<span class="person__meta">Event invitation: ${esc(db.events.find((e) => e.id === a.event)?.name || a.event)}</span>` : ''}<span class="person__meta" style="display:block">Last updated: ${a.updatedAt || a.createdAt ? esc(fmtDT(a.updatedAt || a.createdAt)) : 'Not recorded'}</span></span>
+        ${pill(a.status || 'To do',a.status === 'Done' ? 'green':'amber')}
+        ${assignedCounsellor(c)&&c.status==='Open' ? `<button class="btn btn--ghost btn--sm" type="button" data-act="edit-action" data-id="${esc(c.id)}" data-action="${esc(a.id)}" aria-label="Edit action: ${esc(a.text)}">Edit</button>`:''}</div>`).join('') || empty('No actions yet.')}</div></section>`;
     let body = head + ro; let footer = '';
     if (tab === 'overview') {
       const next = upcoming(c);
@@ -1485,16 +1560,20 @@
           <span class="alert__icon">${icon(next.type === 'Online' ? 'video' : 'pin', 18)}</span><span style="flex:1"><span class="h2" style="display:block;font-size:14px">${esc(fmtDay(next.at))} · ${esc(fmtTime(next.at))}</span>
           <span class="sub" style="display:block">${esc(counsellor(apptOwner(c)).name)} · ${esc(next.type)}</span><span class="sub">${esc(next.type === 'Online' ? (next.link ? `${next.tool} · link sent` : 'Online meeting not created yet') : next.place)}</span></span>${pill('Scheduled', 'amber')}</button>`
           : `<section class="card"><p class="sub">No upcoming appointment.</p>${can ? `<button type="button" class="btn btn--ghost btn--block" data-act="reschedule" data-id="${esc(c.id)}" data-mode="new">Set next appointment</button>` : ''}</section>`}` : ''}
-        ${c.status === 'Closed' ? `<section class="card"><h2 class="card__title">Case closed</h2><div class="details">${detail('Closed on', fmtDT(c.closedAt))}${detail('Reason', c.closeReason)}</div>
+        ${c.status === 'Closed' ? `<section class="card"><h2 class="card__title">Case closed</h2><div class="details">${detail('Closed on', fmtDT(c.closedAt))}${detail('Final Outcome', c.finalOutcome || c.closeReason)}${c.closingNotes ? detail('Closing Notes', c.closingNotes, true) : ''}</div>
           ${c.rating ? `<div><p class="detail__label">Rating</p><p class="stars" aria-label="${c.rating.stars} of 5 stars">${'★'.repeat(c.rating.stars)}${'☆'.repeat(5 - c.rating.stars)}</p><p class="sub">“${esc(c.rating.comment)}”</p></div>` : '<p class="sub">The jobseeker was asked for an optional review.</p>'}</section>` : ''}
         ${actions}`;
     } else if (tab === 'sessions') {
-      body += `${can ? `<button type="button" class="btn btn--ghost btn--block" data-act="record-result" data-id="${esc(c.id)}">Record session result</button>` : ''}
-        <div class="list">${c.sessions.map((s) => `<section class="card"><div class="card__head"><span class="h2" style="font-size:14px">${esc(fmtDT(s.at))}</span>${c.eis ? pill('Added to ECP', 'green') : pill('Sent to jobseeker')}</div><p class="detail__value">${esc(s.result)}</p></section>`).join('') || empty('No session results yet.')}</div>`;
+      body += '<h2 class="h2">Appointment Attendance</h2><div class="list">'+counsellingAppointmentRows(c)+'</div>';
+      const legacy = c.sessions.filter(s=>!s.appointmentId);
+      if (legacy.length) body += '<h2 class="h2">Earlier Session Results</h2><div class="list">'+legacy.map(s=>
+        `<section class="card"><h3 class="card__title">${esc(fmtDT(s.at))}</h3><p>${esc(s.result)}</p></section>`).join('')+'</div>';
     } else if (tab === 'plan') {
       body += `${actions}${can ? `<button type="button" class="btn btn--ghost btn--block" data-act="add-action" data-id="${esc(c.id)}">Add action</button>` : ''}<p class="field__hint">The jobseeker updates the status of each action in the jobseeker app; you review it.</p>`;
     } else body += `<section class="card"><h2 class="card__title">History</h2>${activityList(c.history)}</section>`;
-    if (role() === 'counsellor') footer = `<button type="button" class="btn btn--ghost" data-act="export-report" data-id="${esc(c.id)}">Export report</button>${can && c.counsellor === session.user ? `<button type="button" class="btn btn--danger" data-act="close-case" data-id="${esc(c.id)}">Close case</button>` : ''}`;
+    if (role() === 'counsellor') footer = `<button type="button" class="btn btn--ghost" data-act="export-report" data-id="${esc(c.id)}">Export report</button>
+      ${assignedCounsellor(c) ? `<button type="button" class="btn btn--ghost" data-act="refer-to-event" data-id="${esc(c.id)}">Refer to event</button>` : ''}
+      ${can && c.counsellor === session.user ? `<button type="button" class="btn btn--danger" data-act="close-case" data-id="${esc(c.id)}">Close case</button>` : ''}`;
     return layout({ top: topBack(c.id, back), body, footer });
   };
 
@@ -1600,8 +1679,25 @@
   };
 
   // ---------- Caseworker ----------
-  const eisResults = () => db.cases.filter((c) => c.eis).flatMap((c) => c.sessions.map((s) => ({ ...s, jobseeker: c.jobseeker, counsellor: c.counsellor }))).sort((a, b) => b.at.localeCompare(a.at));
-  const resultCard = (x) => `<section class="card"><div class="card__head"><span class="h2" style="font-size:14px">${esc(x.jobseeker)}</span><span class="sub">${esc(fmtDM(x.at))}</span></div><p class="sub">${esc(counsellor(x.counsellor).name)}</p><p class="detail__value">${esc(x.result)}</p></section>`;
+  function eisResults() {
+    if (session?.dept!=='counselling' || role()!=='caseworker') return [];
+    const inScope=new Set(db.caseload.filter(x=>x.eis).map(x=>x.ic));
+    return db.cases.filter(c=>c.eis && inScope.has(c.ic)).flatMap(c=>{
+      const base={jobseeker:c.jobseeker,counsellor:c.counsellor};
+      const appointments=(c.pastAppointments||[]).flatMap(a=>{
+        const attendance=ATTENDANCE.includes(a.attendance)?a.attendance:a.status==='Held'?'Attended':a.status==='No-show'?'DNA without notice':'';
+        const result=a.nextActionPlan||'';
+        return attendance||result?[{...base,at:a.at,counsellor:a.by||base.counsellor,attendance,result}]:[];
+      });
+      const covered=new Set((c.pastAppointments||[]).map(a=>a.id).filter(Boolean));
+      const legacy=(c.sessions||[]).filter(row=>!covered.has(row.appointmentId)&&row.result).map(row=>
+        ({...base,at:row.at,attendance:'',result:row.result}));
+      return [...appointments,...legacy];
+    }).sort((a,b)=>b.at.localeCompare(a.at));
+  }
+  const resultCard = (x) => `<section class="card"><div class="card__head"><span class="h2" style="font-size:14px">${esc(x.jobseeker)}</span><span class="sub">${esc(fmtDM(x.at))}</span></div>
+    <p class="sub">${esc(counsellor(x.counsellor).name)}</p>
+    <div class="details">${detail('Attendance',x.attendance || 'Not recorded')}${detail('Shared Result',x.result || 'No next action recorded',true)}</div></section>`;
   function homeCaseworker() {
     const cl = db.caseload; const res = eisResults();
     const body = `${chips(access().chips)}<h2 class="h1" style="font-size:20px">Counselling referrals</h2>
@@ -1844,7 +1940,7 @@
   }
 
   function openFindJobCmSheet(caseId) {
-    const item = D.CM_CASES.find((c) => c.id === caseId);
+    const item = scopedObById(caseId);
     if (!item) return;
     openSheet(`<div class="sheet__head-bar">
         <div>
@@ -1855,79 +1951,80 @@
       </div>
       <div class="sheet__body">
         <h3 class="h2">Matched Vacancies</h3>
-        <div class="list">${item.matchedVacancies.map((mv) => renderMatchedVacancyCard(mv, item.state, 'cm-job-detail', `data-cm-id="${esc(item.id)}"`)).join('')}</div>
+        <div class="list">${item.matchedVacancies.map((mv) => renderMatchedVacancyCard(mv, item.state, 'cm-job-detail', `data-cm-id="${esc(item.id)}"`, item)).join('')}</div>
       </div>
       <div class="footer"><button type="button" class="btn btn--ghost btn--block" data-act="close-sheet">Close</button></div>`, null, { tall: true });
   }
 
   function openReviewCmSheet(caseId) {
-    const item = D.CM_CASES.find((c) => c.id === caseId);
+    const item = scopedObById(caseId);
     if (!item) return;
     const s = db.cmState[item.id];
+    const stage = obStage(s);
+    const length = obLength(s);
+    const months = Array.from({length},(_,i)=>[i+1,'Month '+(i+1)+' of '+length]);
+    const locked = s.month < length ? 'disabled' : '';
     const st = cmStatusOf(s);
-    const monthOpts = [1, 2, 3, 4, 5, 6].map((m) => [m, m === 6 ? 'Month 6 completed — assessment available' : `Month ${m} of 6`]);
-    const disAttr = s.month < 6 ? 'disabled' : '';
+    openSheet(`${sheetHead('OB Monitoring', esc(item.name + ' · ' + item.id))}
+      ${notice(st.tone,'info',esc(st.label) + '. Assessment and recommendation are available at the end of the current stage. Closure is a recommendation only.')}
+      ${field('stage','Monitoring Stage',select('stage',Object.entries(OB_STAGES).map(([code,value])=>[code,value[0]]),stage,'data-change="cm-monitoring-stage"'))}
+      ${field('month','Monitoring Month',select('month',months,s.month,'data-change="cm-month"'))}
+      <div class="grid-2">
+      ${field('interviews','Verified Interviews',`<input class="input" id="f-interviews" name="interviews" type="number" min="0" max="99" value="${s.interviews}">`)}
+      ${field('sessions','Verified Employability Sessions',`<input class="input" id="f-sessions" name="sessions" type="number" min="0" max="99" value="${s.sessions}">`)}</div>
+      ${item.snapshot ? `<details><summary>MFJ Profile and Activity Snapshot</summary><div class="details">
+        ${detail('Profile completion',item.snapshot.profilePct+'%')}${detail('Applications',item.snapshot.apps)}
+        ${detail('Latest résumé',item.snapshot.resumeUpdated)}${detail('EIS interviews before referral',item.eisInterviews)}
+        </div><p class="sub">Profile activity does not replace verified attendance.</p></details>` : ''}
+      ${field('assessment','Motivation Assessment',select('assessment',[['','Pending'],['Motivated','Motivated'],['Not Motivated','Not Motivated']],s.assessment,locked))}
+      ${field('recommendation','Officer Recommendation',select('recommendation',[['','Pending'],['Continue Follow-Up','Continue Follow-Up'],['Recommend Case Closure','Recommend Case Closure']],s.recommendation,locked))}
+      ${field('justification','Supporting Evidence',textArea('justification',500,s.justification))}
+      <label class="checkbox"><input type="checkbox" name="confirmed" value="1">I confirm these counts are based on verified records.</label>
+      <p id="cm-form-error" class="field__error" role="alert" hidden></p>
+      ${sheetFoot('Save Monitoring','primary',`<button type="button" class="btn btn--soft" data-act="find-job-cm" data-id="${esc(item.id)}">Find Jobs</button>`)}`,
+      (fd,form) => {
+        const show = (text) => { const error=form.querySelector('#cm-form-error'); error.textContent=text; error.hidden=false; return false; };
+        if (!scopedObById(item.id)) return show('This case is outside your scope.');
+        const stage = fd.get('stage'), month = Number(fd.get('month'));
+        if (!Object.hasOwn(OB_STAGES,stage) || !Number.isInteger(month) || month < 1 || month > OB_STAGES[stage][1]) return show('Choose a valid stage and month.');
+        const counts = ['interviews','sessions'].map(k => (fd.get(k)||'').trim());
+        if (counts.some(x => !/^\d{1,2}$/.test(x))) return show('Enter whole attendance counts from 0 to 99.');
+        if (!fd.get('confirmed')) return show('Confirm that the attendance counts are verified.');
+        const assessment = month === OB_STAGES[stage][1] ? fd.get('assessment') || '' : '';
+        const recommendation = month === OB_STAGES[stage][1] ? fd.get('recommendation') || '' : '';
+        if (Boolean(assessment) !== Boolean(recommendation)) return show('Select both an assessment and a recommendation, or leave both pending.');
+        const justification = String(fd.get('justification') || '').trim();
+        if (!justification) return show('Enter supporting evidence.');
+        db.cmState[item.id] = {...db.cmState[item.id],stage,month,interviews:Number(counts[0]),sessions:Number(counts[1]),assessment,recommendation,justification};
+        save(); toast('Monitoring saved: '+obMonthLabel(db.cmState[item.id])+'.');
+      }, {tall:true});
+  }
 
-    openSheet(`<div class="sheet__head-bar">
-        <div>
-          <h2 class="sheet__title" id="sheet-title">OB Public Monitoring — ${esc(item.name)}</h2>
-          <p class="sub">${esc(item.id)} · ${esc(item.occupation)} · ${esc(item.state)} · Case Status: ${esc(st.label)}</p>
-        </div>
-        <button type="button" class="sheet__close" data-act="close-sheet" aria-label="Close">✕</button>
-      </div>
-      <div class="sheet__body">
-        <div class="stats">
-          ${stat('EIS Interviews', `${item.eisInterviews} ✓`, 'Before referral', '', 'blue', 'fact_check')}
-          ${stat('TA Monitoring', `Month ${s.month} / 6`, '', '', 'blue', 'calendar_month')}
-          ${stat('TA Interviews', `${s.interviews} / 2`, 'Verified', '', s.interviews >= 2 ? 'green' : 'blue', 'fact_check')}
-          ${stat('Employability Sessions', `${s.sessions} / 2`, 'Verified', '', s.sessions >= 2 ? 'green' : 'blue', 'fact_check')}
-        </div>
-        <div class="m-ai-box">
-          <strong style="color:var(--navy);font-size:13px">MFJ 2.0 — Profile &amp; Activity Snapshot</strong>
-          <div class="details" style="gap:8px 10px">
-            ${detail('MFJ 2.0 Profile %', `${item.snapshot.profilePct}%`)}
-            ${detail('TA Mandatory 5/5', 'Complete')}
-            ${detail('Latest Résumé', item.snapshot.resumeUpdated)}
-            ${detail('Last Active', item.snapshot.lastActive)}
-            ${detail('Applications', item.snapshot.apps)}
-            ${detail('Interview Activity', item.snapshot.interviewActivity)}
-            ${detail('Training Viewed', item.snapshot.trainingViewed)}
-            ${detail('Verified TA Attendance', `${s.interviews}/2 + ${s.sessions}/2`)}
-          </div>
-          <p class="small muted"><b>Evidence rule:</b> MFJ 2.0 profile percentage is not the TA 5/5 KPI check. Interview activity or training views cannot replace <b>verified attendance</b>.</p>
-        </div>
-        ${notice('amber', 'info', '<b>Human decision required:</b> At the end of the 6-month TA period, the Talent Officer may assess Motivated / Not Motivated with evidence and justification. Case closure is a recommendation only.')}
-        ${field('month', 'Current TA Monitoring Month (1–6)', select('month', monthOpts, s.month, 'data-change="cm-month"'))}
-        <div class="grid-2">
-          ${field('interviews', 'Verified Interviews', `<input class="input" id="f-interviews" name="interviews" type="number" min="0" max="99" value="${s.interviews}">`)}
-          ${field('sessions', 'Verified Sessions', `<input class="input" id="f-sessions" name="sessions" type="number" min="0" max="99" value="${s.sessions}">`)}
-        </div>
-        ${field('assessment', 'Motivation Assessment (After 6 Months)', select('assessment', [['', 'Pending — no assessment'], ['Motivated', 'Motivated'], ['Not Motivated', 'Not Motivated']], s.assessment, disAttr))}
-        ${field('recommendation', 'Officer Recommendation (After 6 Months)', select('recommendation', [['', 'Pending — no recommendation'], ['Continue Follow-Up', 'Continue Follow-Up'], ['Recommend Case Closure', 'Recommend Case Closure']], s.recommendation, disAttr))}
-        ${field('justification', 'Officer Justification / Supporting Evidence', textArea('justification', 500, s.justification, 'Record verified interview and employability evidence, barriers, contact attempts and reasons for assessment'))}
-        <label class="checkbox" style="align-items:flex-start"><input type="checkbox" name="confirmed" value="1"> <span>I confirm these attendance counts are based on verified records; any motivation assessment is my own professional decision.</span></label>
-        <p id="cm-form-error" class="field__error" role="alert" hidden></p>
-      ${sheetFoot('Save Monitoring', 'primary', `<button type="button" class="btn btn--soft" data-act="find-job-cm" data-id="${esc(item.id)}">Find Job</button>`)}`, (fd, form) => {
-      const errEl = form.querySelector('#cm-form-error');
-      const showErr = (msg) => { errEl.textContent = msg; errEl.hidden = false; return false; };
-      errEl.hidden = true;
-      if (!fd.get('confirmed')) return showErr('Please confirm that the attendance counts are supported by verified records.');
-      const month = Number(fd.get('month')) || 1;
-      const interviews = Math.max(0, Number(fd.get('interviews')) || 0);
-      const sessions = Math.max(0, Number(fd.get('sessions')) || 0);
-      const assessment = month >= 6 ? String(fd.get('assessment') || '') : '';
-      const recommendation = month >= 6 ? String(fd.get('recommendation') || '') : '';
-      const justification = String(fd.get('justification') || '').trim();
-      if (month >= 6 && ((assessment && !recommendation) || (!assessment && recommendation))) {
-        return showErr('Select both assessment and recommendation, or leave both pending.');
-      }
-      if ((assessment || recommendation) && !justification) {
-        return showErr('An evidence-based justification is required for the assessment / recommendation.');
-      }
-      db.cmState[item.id] = { month, interviews, sessions, assessment, recommendation, justification };
-      save();
-      toast(`Saved TA monitoring for ${item.id} (Month ${month}/6).`);
-    }, { tall: true });
+  function openCounsellingAction(caseId,actionId) {
+    const c=caseById(caseId);
+    if(!assignedCounsellor(c)||c.status!=='Open')return;
+    const action=actionId ? c.actions.find(a=>String(a.id)===actionId) : null;
+    if(actionId&&!action)return;
+    const isEligible=e=>e.date>=todayDate()&&e.status!=='Cancelled';
+    const events=db.events.filter(e=>isEligible(e)||e.id===action?.event);
+    const options=[['','No event'],...events.map(e=>[e.id,e.name+' · '+fmtDM(e.date)])];
+    if(action?.event&&!events.some(e=>e.id===action.event))options.push([action.event,'Current event ('+action.event+')']);
+    openSheet(`${sheetHead(action?'Edit action':'Add action','Only the jobseeker updates the action status.')}
+      ${field('text','Action',textArea('text',500,action?.text||''),'Up to 500 characters.')}
+      ${field('event','Event invitation (optional)',select('event',options,action?.event||''),'Saved in the shared action plan. No email is sent in this demo.')}
+      ${sheetFoot(action?'Save changes':'Add to plan')}`,(fd,form)=>{
+      if(!assignedCounsellor(c)||c.status!=='Open'||(action&&!c.actions.includes(action)))return false;
+      const text=String(fd.get('text')||'').trim();
+      if(!text||text.length>500)return fieldError(form,'text','Enter 1 to 500 characters.');
+      const event=String(fd.get('event')||'');
+      if(event&&event!==action?.event&&!db.events.some(e=>e.id===event&&isEligible(e)))return fieldError(form,'event','Choose an upcoming event.');
+      if(event&&c.actions.some(a=>a!==action&&a.event===event))return fieldError(form,'event','This event is already in the action plan.');
+      const at=nowISO();
+      if(action)Object.assign(action,{text,event:event||undefined,updatedAt:at});
+      else c.actions.push({id:crypto.randomUUID(),text,event:event||undefined,status:'To do',createdAt:at});
+      log(c.history,action?'Updated a shared action':'Added a shared action');
+      save();toast(action?'Action updated.':'Action added.');
+    });
   }
 
   // ---------- Actions ----------
@@ -2055,7 +2152,14 @@
       openings: el.dataset.openings,
       state: el.dataset.state,
     }),
-    'recommend-vacancy': (el) => toast(`Vacancy "${el.dataset.title}" at ${el.dataset.company} recommended.`),
+    'recommend-vacancy': (el) => {
+      if (!el.dataset.obCase) return toast('This Talent Match Hub action is a preview. No recommendation was saved.');
+      const item = scopedObById(el.dataset.obCase);
+      if (!item || !item.matchedVacancies.some((job) => job.id === el.dataset.obVacancy)) return;
+      const p = db.cmState[item.id];
+      p.recommended = [...new Set([...(p.recommended || []),el.dataset.obVacancy])];
+      save(); openFindJobCmSheet(item.id); toast('Recommendation saved to this case.');
+    },
     'open-resume': (el) => {
       const sector = D.SECTORS.find((s) => s.id === el.dataset.sector);
       const t = sector?.talents.find((x) => x.id === el.dataset.id);
@@ -2128,10 +2232,10 @@
         <button type="button" class="menu__item" data-act="do-print">${icon('file', 18)}<span class="menu__label">Print / Save PDF</span>${icon('chev', 18)}</button>
       </div></div><div class="footer"><button type="button" class="btn btn--ghost btn--block" data-act="close-sheet">Cancel</button></div>`, null),
     'do-talent-csv': () => {
+      if (session.dept !== 'talent' || !['ta','sup'].includes(role()) || (ui.trFrom && ui.trTo && ui.trFrom > ui.trTo)) return;
+      const rows = talentReportRows();
       closeSheet();
-      const rep = D.TALENT_REPORTS.find((r) => r.id === ui.trReport) || D.TALENT_REPORTS[0];
-      const csv = ['Programme,Registrations', ...rep.programmes.map((p) => `"${p.name}",${p.registrations}`)].join('\n');
-      download(`${rep.id}-report.csv`, 'text/csv;charset=utf-8', csv);
+      download(ui.trReport+'-report.csv','text/csv;charset=utf-8',reportCsv([ui.trReport==='cm'?TA_CM_HEADERS:TA_PROGRAMME_HEADERS,...rows]));
       toast('Talent report CSV downloaded.');
     },
     'export-counselling-report': () => openSheet(`${sheetHead('Export Counselling Report', 'Choose an export format.')}
@@ -2140,25 +2244,24 @@
         <button type="button" class="menu__item" data-act="do-print">${icon('file', 18)}<span class="menu__label">Print / Save PDF</span>${icon('chev', 18)}</button>
       </div></div><div class="footer"><button type="button" class="btn btn--ghost btn--block" data-act="close-sheet">Cancel</button></div>`, null),
     'do-counselling-csv': () => {
-      closeSheet();
-      const base = D.COUNSELLING_PERIODS.find((p) => p.id === ui.crPeriod) || D.COUNSELLING_PERIODS[0];
-      const lines = [
-        'Section,Metric,Value',
-        `"Booking","Booking Requests",${base.bookingRequests}`,
-        `"Booking","Accepted",${base.accepted}`,
-        `"Booking","Unable to Accept",${base.unableToAccept}`,
-        `"Booking","Avg. Response Time","${base.avgResponseHrs}"`,
-        `"Attendance and Cancellation","Attended",${base.attended}`,
-        `"Attendance and Cancellation","Attendance Rate","${base.attendanceSlices.attended}%"`,
-        `"Attendance and Cancellation","Cancellations",${base.cancellations}`,
-        `"Attendance and Cancellation","Closed at Cancellation Limit",${base.closedAtLimit}`,
-        `"Sessions","Total Sessions",${base.totalSessions}`,
-        `"Sessions","Online","${base.onlinePct}%"`,
-        `"Sessions","Follow-Ups",${base.followUps}`,
-        `"Rating","Overall Rating","${base.overallRating} / 5"`,
-        ...base.counsellorRatings.map((c) => `"Rating","${c.name}",${c.score}`),
+      if (session?.dept!=='counselling' || !['counsellor','sup'].includes(role())) return;
+      const {state,base,bookingReq,accepted,unable,accPct,unPct,attended,cancellations,closedLim,totalSess,followUps,ratings}=counsellingReportMetrics();
+      const a='Attendance and Cancellation';
+      const rows=[
+        ['Section','Metric','Value'],
+        ['Report','Period',base.label],['Report','State',state||'All states'],
+        ['Report','Data',state?'Estimated state counts; rates and overall rating are period reference values.':'Demo snapshot'],
+        ['Booking','Booking Requests',bookingReq],['Booking','Accepted',accepted],['Booking','Acceptance Rate',accPct+'%'],
+        ['Booking','Unable to Accept',unable],['Booking','Unable to Accept Rate',unPct+'%'],['Booking','Avg. Response Time',base.avgResponseHrs],
+        [a,'Attended',attended],[a,'Attendance Rate',base.attendanceSlices.attended+'%'],
+        [a,'DNA without notice',base.attendanceSlices.noNotice+'%'],[a,'DNA with earlier notice',base.attendanceSlices.earlierNotice+'%'],
+        [a,'Cancellations',cancellations],[a,'Closed at Cancellation Limit',closedLim],
+        ['Sessions','Total Sessions',totalSess],['Sessions','Online',base.onlinePct+'%'],['Sessions','Face-to-Face',(100-base.onlinePct)+'%'],
+        ['Sessions','Follow-Ups',followUps],['Rating','Overall Rating',base.overallRating+' / 5'],
+        ...ratings.map(r=>['Rating',r.name,r.score]),
       ];
-      download(`counselling-report-${base.id}.csv`, 'text/csv;charset=utf-8', lines.join('\n'));
+      closeSheet();
+      download('counselling-report-'+base.id+(state?'-'+state.toLowerCase().replace(/[^a-z0-9]+/g,'-'):'')+'.csv','text/csv;charset=utf-8',reportCsv(rows));
       toast('Counselling report CSV downloaded.');
     },
     'do-print': () => { closeSheet(); window.print(); },
@@ -2166,7 +2269,9 @@
     // TA Supervisor (Talent) Upload Approvals
     'approve-upload': (el) => {
       const u = db.uploads.find((x) => x.id === el.dataset.id);
+      if (!mayDecideUpload(u)) return;
       confirmBox({ title: `Approve ${u.id}?`, text: 'Each IC number is checked. New talent records are created and emailed an invitation; existing talent are not overwritten and existing jobseekers are skipped.', ok: 'Approve', ic: 'shield' }, () => {
+        if (!mayDecideUpload(u)) return false;
         const at = nowISO(); const res = { newTalent: 0, alreadyTalent: 0, jobseeker: 0 };
         const kept = new Date(); kept.setMonth(kept.getMonth() + D.RULES.retentionMonths);
         u.rows.forEach((row) => {
@@ -2182,7 +2287,9 @@
     },
     'reject-upload': (el) => {
       const u = db.uploads.find((x) => x.id === el.dataset.id);
+      if (!mayDecideUpload(u)) return;
       openSheet(`${sheetHead(`Reject ${u.id}`, 'The data is not uploaded and the TA is told why.')}${field('reason', 'Reason for the TA', textArea('reason', 300), 'Up to 300 characters.')}${sheetFoot('Reject upload', 'danger')}`, (fd, form) => {
+        if (!mayDecideUpload(u)) return false;
         const reason = required(fd, form, 'reason', 'Enter the reason for the TA.'); if (!reason) return false;
         Object.assign(u, { status: 'Rejected', reason, decidedBy: me().name, decidedAt: nowISO() });
         addAlert(u.by, 'talent', 'upload', 'Upload rejected', `${u.id} · ${reason.slice(0, 60)}`, `#/upload/${u.id}`, 'Uploads');
@@ -2201,7 +2308,7 @@
         <div class="footer"><button type="button" class="btn btn--ghost" data-act="decline-request" data-id="${r.id}">Decline</button><button type="submit" class="btn btn--primary">Accept</button></div>`, () => {
         const id = nextId('cc', 'CC'); const at = nowISO();
         r.status = 'Accepted';
-        db.cases.unshift({ id, counsellor: r.counsellor, jobseeker: r.jobseeker, ic: r.ic, state: r.state, education: r.education, withoutJob: '4 months', score: 17, eis: false, opened: at, status: 'Open', noShows: 0, type: r.type, route: r.route,
+        db.cases.unshift({ id, counsellor: r.counsellor, jobseeker: r.jobseeker, ic: r.ic, state: r.state, education: r.education, withoutJob: '4 months', score: 17, eis: Boolean(r.eis ?? db.caseload.find(x=>x.ic===r.ic)?.eis), opened: at, status: 'Open', noShows: 0, type: r.type, route: r.route,
           appointment: { at: r.slot, type: r.type, place: r.type === 'Face-to-face' ? counsellor(r.counsellor).office : '', status: 'Scheduled' }, sessions: [], actions: [], history: [{ at, by: me().name, text: `Accepted ${r.id}. Case opened and the jobseeker was emailed the appointment.` }] });
         bookSlot(r.counsellor, r.slot);
         save(); go(`#/opened/${id}`);
@@ -2213,28 +2320,57 @@
       toast('Declined. The slot is free and the jobseeker sees other counsellors.');
     },
     'manage-appt': (el) => {
-      const c = caseById(el.dataset.id); const a = c.appointment; const started = d(a.at) <= new Date();
+      const c = caseById(el.dataset.id); const a = c && upcoming(c);
+      if (!a || !canAct(c)) return;
       const item = (act, ic, title, sub, disabled = false) => `<button type="button" class="menu__item"${disabled ? ' disabled style="opacity:.5;cursor:not-allowed"' : ` data-act="${act}" data-id="${esc(c.id)}"`}>${icon(ic, 18)}<span class="menu__label"><span style="display:block">${title}</span><span class="option__meta">${sub}</span></span>${icon('chev', 18)}</button>`;
       openSheet(`${sheetHead(`Appointment on ${fmtDM(a.at)}, ${fmtTime(a.at)}`, `${esc(a.type)} · Scheduled${a.type === 'Online' ? ` · ${a.link ? `${esc(a.tool)} link sent` : 'no meeting yet'}` : ` · ${esc(a.place)}`}`)}
-        <div class="menu">${item('record-result', 'form', 'Record session result', c.eis ? 'Sent to the jobseeker; added to the ECP for EIS' : 'Sent to the jobseeker')}
+        <div class="menu">${assignedCounsellor(c) ? item('record-attendance', 'form', 'Record attendance', 'Choose the attendance outcome') : ''}
         ${item('reschedule', 'calendar', 'Reschedule', 'Set a new date and time; the jobseeker is told')}
-        ${a.type === 'Online' ? item('online-meeting', 'video', 'Online meeting', a.link ? `Created · ${esc(a.tool)}` : 'Create the Google Meet or Teams link') : ''}
-        ${item('no-show', 'noshow', 'Record no-show', started ? `No-shows so far: ${c.noShows} of ${D.RULES.noShowLimit}` : 'Available after the appointment time', !started)}</div></div>
+        ${a.type === 'Online' ? item('online-meeting', 'video', 'Online meeting', a.link ? `Created · ${esc(a.tool)}` : 'Create the Google Meet or Teams link') : ''}</div></div>
         <div class="footer"><button type="button" class="btn btn--ghost btn--block" data-act="close-sheet">Close</button></div>`, null);
     },
-    'record-result': (el) => {
-      const c = caseById(el.dataset.id); const a = upcoming(c);
-      openSheet(`${sheetHead('Record session result', a ? `Appointment on ${esc(fmtDM(a.at))}, ${esc(fmtTime(a.at))} · ${esc(a.type)}` : 'Latest session')}
-        ${field('result', 'Session result', textArea('result', D.RULES.resultMax), 'Mandatory, up to 2,000 characters.')}
-        ${c.eis ? notice('blue', 'info', 'Sent to the jobseeker and added to the ECP in Case Management, because the jobseeker is under EIS.') : notice('blue', 'info', 'Sent to the jobseeker.')}
-        ${sheetFoot('Save and send result')}`, (fd, form) => {
-        const result = required(fd, form, 'result', 'Enter the session result.'); if (!result) return false;
-        const at = a ? a.at : nowISO();
-        c.sessions.unshift({ at, result });
-        if (a) c.appointment = null;
-        log(c.history, `Recorded the session result${c.eis ? '; added to the ECP (EIS)' : ''}`);
-        if (c.eis) addAlert('hasnah', 'counselling', 'form', 'Counselling result added to the ECP', `${c.jobseeker} · EIS · ${me().name}`, '#/eis', 'EIS');
-        save(); toast(c.eis ? 'Result sent and added to the ECP.' : 'Result sent to the jobseeker.');
+    'record-attendance': (el) => {
+      const c=caseById(el.dataset.id);
+      const id=el.dataset.appointment||'current';
+      const find=()=>id==='current' ? upcoming(c) : (c.pastAppointments||[]).find(a=>a.id===id);
+      if (!assignedCounsellor(c)||c.status!=='Open') return;
+      const a=find();
+      if (a?.status!=='Scheduled') return;
+      const started=d(a.at)<=new Date();
+      openSheet(`${sheetHead('Record attendance',esc(fmtDT(a.at)))}
+        ${field('attendance','Attendance',select('attendance',[['','Select attendance'],...ATTENDANCE.map(x=>[x,x])],'','data-change="attendance-result"'))}
+        <p class="sub">Only DNA without notice counts toward the no-show limit.</p>
+        ${field('sessionNote','Private Counsellor Note',textArea('sessionNote',D.RULES.resultMax),'Required for Attended. Not shared with the jobseeker.')}
+        ${field('nextAction','Shared Next Action Plan',textArea('nextAction',500),'Shared with the jobseeker. The demo does not send email.')}
+        ${sheetFoot('Save attendance')}`,(fd,form)=>{
+        if (!assignedCounsellor(c) || c.status!=='Open' || find()!==a || a.status!=='Scheduled') return false;
+        const result=fd.get('attendance'),note=String(fd.get('sessionNote')||'').trim(),plan=String(fd.get('nextAction')||'').trim();
+        if (!ATTENDANCE.includes(result)) return fieldError(form,'attendance','Choose an attendance outcome.');
+        if (result==='Attended'&&!note) return fieldError(form,'sessionNote','Enter the private session note.');
+        if (result!=='Attended'&&!started) return fieldError(form,'attendance','DNA is available after the appointment time.');
+        Object.assign(a,{status:result==='Attended'?'Held':'No-show',attendance:result,sessionNote:note,nextActionPlan:plan,recordedAt:nowISO()});
+        archiveAppointment(c,a);
+        if(result==='Attended'){
+          c.sessions.unshift({appointmentId:a.id,at:a.at,result:plan});
+        }else if(result==='DNA without notice'){
+          c.noShows=(c.noShows||0)+1;
+          if(c.noShows>=D.RULES.noShowLimit)finishCounsellingCase(c,FINAL_OUTCOMES[6],'No-show limit reached');
+        }
+        if (c.eis && db.caseload.some(x=>x.ic===c.ic && x.eis)) addAlert('hasnah','counselling','form','Counselling attendance recorded',c.id,'#/eis','EIS');
+        log(c.history,'Recorded attendance: '+result);
+        save(); toast(c.status==='Closed'?'No-show limit reached. Case closed.':'Attendance saved.');
+        go('#/cc/'+encodeURIComponent(c.id)+'/sessions');
+      },{tall:true});
+    },
+    'review-cancellation': (el) => {
+      const c=caseById(el.dataset.id);
+      const row=c?.pastAppointments?.find(x=>x.id===el.dataset.appointment);
+      if(!assignedCounsellor(c)||c.status!=='Open'||!row||!pendingCancellation(row))return;
+      openSheet(`${sheetHead('Review cancellation',esc(fmtDT(row.at)))}<p>${esc(row.cancelReason||'No reason supplied.')}</p>
+        <p class="sub">Reviewing this cancellation does not close the case.</p>${sheetFoot('Mark as reviewed')}`,()=>{
+        if(!assignedCounsellor(c)||c.status!=='Open'||!pendingCancellation(row))return false;
+        row.cancellationReviewedAt=nowISO();row.cancellationReviewedBy=me().name;
+        log(c.history,'Reviewed a jobseeker cancellation');save();toast('Cancellation reviewed.');
       });
     },
     'online-meeting': (el) => {
@@ -2270,47 +2406,50 @@
         save(); toast(fresh ? 'Appointment set. The jobseeker was emailed.' : 'Rescheduled. The jobseeker was told.');
       });
     },
-    'no-show': (el) => {
-      const c = caseById(el.dataset.id);
-      confirmBox({ title: 'Record no-show?', text: `No-shows are counted. At ${D.RULES.noShowLimit} the case closes and upcoming appointments are cancelled.`, ok: 'Record no-show', ic: 'noshow' }, () => {
-        c.noShows++; const a = c.appointment; c.appointment = null; freeSlot(apptOwner({ ...c, appointment: a }), a.at);
-        log(c.history, `Recorded a no-show (${c.noShows} of ${D.RULES.noShowLimit})`);
-        if (c.noShows >= D.RULES.noShowLimit) { Object.assign(c, { status: 'Closed', closedAt: nowISO(), closeReason: 'No-show limit reached' }); c.history.unshift({ at: nowISO(), by: 'System', text: 'Closed: no-show limit reached' }); }
-        save(); toast(c.status === 'Closed' ? 'No-show limit reached. The case is closed.' : `No-show recorded (${c.noShows} of ${D.RULES.noShowLimit}).`);
+    'refer-to-event': (el) => {
+      const c=caseById(el.dataset.id);
+      if(!assignedCounsellor(c))return;
+      const eligible=()=>db.events.filter(e=>e.date>=todayDate() && (!c.state||e.state===c.state));
+      const events=eligible();
+      openSheet(`${sheetHead('Refer to event','The invitation is saved to the shared action plan in this demo. No email is sent.')}
+        ${events.length ? field('event','Event',select('event',[['','Select an event'],...events.map(e=>[e.id,e.name+' · '+fmtDM(e.date)])],'')) : empty('No upcoming events in this state.')}
+        ${events.length ? sheetFoot('Refer to event') : '</div>'}`,(fd,form)=>{
+        if(!assignedCounsellor(c))return false;
+        const event=eligible().find(e=>e.id===fd.get('event'));
+        if(!event)return fieldError(form,'event','Choose an upcoming event.');
+        if(c.actions.some(a=>a.event===event.id))return fieldError(form,'event','This event is already in the action plan.');
+        c.actions.push({id:crypto.randomUUID(),text:'Attend '+event.name,status:'To do',event:event.id,createdAt:nowISO()});
+        log(c.history,'Recorded event referral: '+event.name);save();toast('Event referral saved.');
       });
     },
-    'add-action': (el) => {
-      const c = caseById(el.dataset.id);
-      const events = db.events.filter((e) => e.date >= todayDate());
-      openSheet(`${sheetHead('Add action', 'The jobseeker updates the status; you review it.')}
-        ${field('text', 'Action', textArea('text', 500), 'Up to 500 characters.')}
-        ${field('event', 'Event invitation (optional)', select('event', [['', 'No event'], ...events.map((e) => [e.id, `${e.name} · ${fmtDM(e.date)}`])], ''), 'The event invitation is sent to the jobseeker with the action.')}
-        ${sheetFoot('Add to plan')}`, (fd, form) => {
-        const text = required(fd, form, 'text', 'Describe the action.'); if (!text) return false;
-        const ev = fd.get('event');
-        c.actions.push({ id: `x${Date.now()}`, text, status: 'To do', event: ev || undefined });
-        log(c.history, `Added an action to the career action plan${ev ? ' with an event invitation' : ''}`);
-        save(); toast(ev ? 'Action added and the event invitation sent.' : 'Action added to the plan.');
-      });
-    },
+    'add-action': (el) => openCounsellingAction(el.dataset.id),
+    'edit-action': (el) => openCounsellingAction(el.dataset.id,el.dataset.action),
     'close-case': (el) => {
-      const c = caseById(el.dataset.id); const a = upcoming(c);
-      openSheet(`${sheetHead('Close case', 'Only the counsellor can close a case.')}${field('reason', 'Reason', textArea('reason', 300), 'Up to 300 characters.')}
-        ${a ? notice('amber', 'info', '1 upcoming appointment will be cancelled and its slot freed. This does not count as the jobseeker’s cancellation. The jobseeker is asked for an optional review.') : notice('blue', 'info', 'The jobseeker is asked for an optional star rating and comment.')}
-        ${sheetFoot('Close case', 'danger')}`, (fd, form) => {
-        const reason = required(fd, form, 'reason', 'Enter the reason for closing.'); if (!reason) return false;
-        if (a) { freeSlot(apptOwner(c), a.at); c.cancelledAppts = (c.cancelledAppts || 0) + 1; }
-        Object.assign(c, { status: 'Closed', closedAt: nowISO(), closeReason: reason, appointment: null });
-        log(c.history, `Closed the case: ${reason}`);
-        save(); toast('Case closed. The jobseeker is asked for a review.');
+      const c=caseById(el.dataset.id);
+      if(!assignedCounsellor(c)||c.status!=='Open')return;
+      openSheet(`${sheetHead('Close case','Final Outcome is required. Any outstanding appointments will be cancelled.')}
+        ${field('outcome','Final Outcome',select('outcome',[['','Select outcome'],...FINAL_OUTCOMES.map(x=>[x,x])],''))}
+        ${field('closingNotes','Closing Notes',textArea('closingNotes',300),'Optional.')}
+        ${sheetFoot('Close case','danger')}`,(fd,form)=>{
+        if(!assignedCounsellor(c)||c.status!=='Open')return false;
+        const outcome=fd.get('outcome');
+        if(!FINAL_OUTCOMES.includes(outcome))return fieldError(form,'outcome','Select a final outcome.');
+        const note=String(fd.get('closingNotes')||'').trim();
+        confirmBox({title:'Close this case?',text:'Final outcome: '+outcome,ok:'Confirm closure',tone:'danger'},()=>{
+          if(!assignedCounsellor(c)||c.status!=='Open')return;
+          finishCounsellingCase(c,outcome,note);log(c.history,'Closed the case: '+outcome);
+          save();toast('Case closed.');go('#/cc/'+encodeURIComponent(c.id));
+        });
+        return false;
       });
     },
     'export-report': (el) => {
       const c = caseById(el.dataset.id);
+      if (!c || !myCases().includes(c) || role() !== 'counsellor') return;
       const rows = (list) => list.map((x) => `<li>${x}</li>`).join('');
       const html = `<!doctype html><html lang="en"><meta charset="utf-8"><title>${esc(c.id)} counselling report</title><body style="font-family:system-ui,sans-serif;max-width:680px;margin:40px auto;line-height:1.5;color:#1d2a4d">
 <h1 style="font-size:20px">Counselling report · ${esc(c.id)}</h1><p><strong>${esc(c.jobseeker)}</strong> · IC ${esc(maskIC(c.ic))} · ${esc(c.state)}${c.eis ? ' · EIS' : ''}<br>Counsellor: ${esc(counsellor(c.counsellor).name)} · opened ${esc(fmtDate(c.opened))} · ${esc(c.status)}${c.closedAt ? ` ${esc(fmtDate(c.closedAt))} (${esc(c.closeReason)})` : ''}</p>
-<h2 style="font-size:16px">Session results</h2><ul>${rows(c.sessions.map((s) => `${esc(fmtDate(s.at))}: ${esc(s.result)}`))}</ul>
+<h2 style="font-size:16px">Appointment attendance</h2><ul>${rows((c.pastAppointments||[]).map(a=>`${esc(fmtDT(a.at))}: ${esc(a.attendance||a.status)}`))}</ul><h2 style="font-size:16px">Shared session results</h2><ul>${rows(c.sessions.map((s) => `${esc(fmtDate(s.at))}: ${esc(s.result)}`))}</ul>
 <h2 style="font-size:16px">Career action plan</h2><ul>${rows(c.actions.map((a) => `${esc(a.text)} — ${esc(a.status)}`))}</ul></body></html>`;
       download(`${c.id}-report.html`, 'text/html', html); toast('Counselling report exported.');
     },
@@ -2388,6 +2527,11 @@
   document.addEventListener('change', (e) => {
     const key = e.target.dataset.change;
     if (!key) return;
+    if (key === 'attendance-result') {
+      const note=dlg.querySelector('#f-sessionNote');
+      if(note)note.required=e.target.value==='Attended';
+      return;
+    }
     if (key === 'day') { ui.day = Number(e.target.value); render(); return; }
     if (key === 'eng-state') {
       const hidden = dlg.querySelector('#f-demandIndustry');
@@ -2396,14 +2540,19 @@
       if (box) box.innerHTML = renderDemandCardsHtml(e.target.value, '');
       return;
     }
-    if (key === 'cm-month') {
-      const m = Number(e.target.value);
-      const aSel = dlg.querySelector('#f-assessment');
-      const rSel = dlg.querySelector('#f-recommendation');
-      if (aSel) { aSel.disabled = m < 6; if (m < 6) aSel.value = ''; }
-      if (rSel) { rSel.disabled = m < 6; if (m < 6) rSel.value = ''; }
+    if (key === 'cm-monitoring-stage' || key === 'cm-month') {
+      const stage = dlg.querySelector('#f-stage')?.value;
+      const length = OB_STAGES[stage]?.[1];
+      const month = dlg.querySelector('#f-month');
+      if (!length || !month) return;
+      if (key === 'cm-monitoring-stage') month.innerHTML = Array.from({length},(_,i)=>`<option value="${i+1}">Month ${i+1} of ${length}</option>`).join('');
+      for (const id of ['assessment','recommendation']) {
+        const input=dlg.querySelector('#f-'+id);
+        if (input) { input.disabled=Number(month.value)!==length; if (input.disabled) input.value=''; }
+      }
       return;
     }
+    if (key === 'cmStage') ui.cmMonth = '';
     ui[key] = e.target.value;
     if (key === 'tmhState') { ui.tmhQual = ''; ui.tmhSkill = ''; ui.tmhExp = ''; ui.tmhEmp = ''; }
     render();

@@ -47,3 +47,20 @@ A full run: as Rohana (Talent), approve **UP-2026-00019** (3 new talent, 1 alrea
 | `assets/app.js` | Screens, rules and actions |
 | `assets/vendor/qrcode.min.js` | QR code library ([node-qrcode](https://github.com/soldair/node-qrcode) 1.5.4, MIT), bundled for browsers |
 | `assets/fonts/` | Plus Jakarta Sans (SIL Open Font License, see `OFL.txt`) |
+
+
+## Mobile parity review
+
+- **TA Referrals → OB Monitoring:** see only cases you are allowed to review; filter by stage, month and status. Sample cases include Initial Monitoring, Extension 1 and Extension 2. Save verified attendance and evidence, or record a vacancy recommendation from Find Jobs.
+- **Talent → Reports → Case Management Referrals:** reports and CSV use the same role, date and state filters. Unknown application and registration counts are not fabricated.
+- **Counsellor → Work basket → Cases → Counselling Test Jobseeker → Sessions:** the sample record has three past appointments and one jobseeker cancellation to review. Record the matching attendance and note that only DNA without notice adds to the no-show limit.
+- **Counselling case:** Refer to event sits beside Export report; duplicate referrals are blocked. Closing requires a Final Outcome.
+- Bulk CSV intake and administrator settings remain web-only. Prototype data, appointment reviews, and event referrals are local to this browser.
+
+
+### Additional parity checks
+
+- **Azman bin Yusof (TA Supervisor HQ)** can review all states and decide the sample Johor upload. The state supervisor cannot open or decide it.
+- **Caseworker → EIS counselling results** shows attendance and shared next actions for the caseworker's EIS caseload. Private counsellor notes are excluded.
+- **Counsellor → Action plan** allows the assigned counsellor to edit open-case actions, with a last-updated time. Editing does not change the jobseeker's status.
+- **Counselling Reports → Export CSV** uses the same period and state figures as the screen. State totals are demo estimates.

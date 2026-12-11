@@ -1084,3 +1084,12 @@ a.stat:hover, button.stat:hover { border-color: var(--blue); box-shadow: 0 3px 1
 .m-rating-ticks span { position: absolute; inset-block-start: 2px; translate: -50% 0; }
 .stat__hint--up { color: var(--green); font-weight: 600; }
 .stat__hint--down { color: var(--amber-ink); font-weight: 600; }
+
+/* Report tables fit the phone viewport and scroll within the panel. */
+.parity-table-scroll { max-inline-size: 100%; overflow-x: auto; }
+.parity-table { min-inline-size: 100%; border-collapse: collapse; font-size: .8rem; }
+.parity-table :is(th,td) { padding: .55rem; text-align: start; border-block-end: 1px solid #dce3ed; }
+.parity-table th { background: #edf2fa; }
+@media (max-width: 450px) {
+  .footer:has([data-act="refer-to-event"]) { flex-wrap: wrap; }
+}
